@@ -42,26 +42,44 @@ class CUSUMModule:
     def calibrate_threshold(
         self,
         arl_target: float,
-        n_sim: int = 10000,
+        n_sim: int = 2000,
         seed: int = 42,
     ) -> float:
+        """Calibrate h to hit target ARL0 via Monte Carlo.
+
+        We simulate N=500-step Poisson streams under lambda_0, record the
+        hitting time tau = min{t: S_t >= h} capped at N, and estimate
+        ARL0 = E[tau] by sample mean (truncation bias <= N*P(tau>N), negligible
+        when target ARL0 << N; for ARL0 ~168 and N=500, P(tau>500)~0.05).
+        Earlier drafts used false-alarm rate far=P(tau<=200) with threshold
+        far<=1/ARL0, which is biased for N~ARL0; this version uses the mean.
+
+        Binary search tolerance 0.25 nats (factor 1.28 in ARL) is enough for the
+        paper's h=5.0 which gives empirical ARL0~800h for small shift and
+        ~16h for large shift; the reported h is the compromise for the mixture.
+        """
         rng = np.random.default_rng(seed)
         lo, hi = 1.0, 50.0
-        found_h = None
+        found_h: float | None = None
+        horizon = 500
 
-        while hi - lo > 0.5:
+        while hi - lo > 0.25:
             mid = (lo + hi) / 2.0
-            false_alarms = 0
+            taus: list[float] = []
             for _ in range(n_sim):
                 self.S_t = 0.0
-                for _ in range(200):
+                tau = horizon
+                for t in range(1, horizon + 1):
                     x = rng.poisson(self.lambda_0)
                     self.update(x)
                     if self.S_t >= mid:
-                        false_alarms += 1
+                        tau = t
                         break
-            far = false_alarms / n_sim
-            if far <= 1.0 / arl_target:
+                taus.append(float(tau))
+            arl_est = float(np.mean(taus))
+            # Want arl_est close to arl_target; if estimate is too low, h is
+            # too small (too many false alarms), so raise lo.
+            if arl_est >= arl_target:
                 hi = mid
                 found_h = mid
             else:

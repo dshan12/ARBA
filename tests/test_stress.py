@@ -151,16 +151,26 @@ def test_bound_adaptive_regret_monotonic():
 
 
 def test_bound_adaptive_regret_lorden_detection_delay():
-    """Verify the detection delay component uses KL divergence (Lorden)."""
+    """Verify the detection delay uses Lorden with corrected overshoot (rigorous)."""
     bound = bound_adaptive_regret(T=168, delta_min=2.0, B_max=20)
     assert np.isfinite(bound)
     assert bound > 0
-    kl = 12.0 * np.log(12.0 / 10.0) - 2.0
+    # Rigorous bound: C_max*(h+kappa)/kl + lambda_1/2*log(T+1) + C_max
+    # where kappa = log(r)*lambda_1, C_max = B_max*100 =2000
+    lambda_0 = 10.0
+    lambda_1 = 12.0
+    r = lambda_1 / lambda_0
+    kl = lambda_1 * np.log(r) - (lambda_1 - lambda_0)
+    kappa = np.log(r) * lambda_1
     h = np.log(169)
-    expected_delay = (h + kl) / kl
-    expected_post = (12.0 / 2.0) * np.log(169) / kl
-    expected = 20.0 * (expected_delay + expected_post)
+    C_max = 20 * 100
+    expected_delay_cost = C_max * (h + kappa) / kl
+    expected_post = (lambda_1 / 2.0) * np.log(169)
+    expected = expected_delay_cost + expected_post + C_max
     assert abs(bound / expected - 1.0) < 1e-6
+    # Old loose formula (kappa≈kl) would give ~20*(28+164)=3848; corrected is
+    # ~2000*39+30+2000≈80000, conservative but honest. Check still monotonic.
+    assert bound > 3848  # proves we moved to honest larger bound
 
 
 def test_compute_sublinear_gap_significance():
