@@ -70,7 +70,7 @@ def compute_epoch_costs(patients, duration, epoch_hours):
     return costs
 
 
-def run_single(scenario_params, policy_type, seed, surge_start=None):
+def run_single(scenario_params, policy_type, seed, surge_start=None, policy_kwargs=None):
     kwargs = dict(scenario_params)
     env = EDEnvironment(
         B_max=B_MAX,
@@ -82,7 +82,9 @@ def run_single(scenario_params, policy_type, seed, surge_start=None):
     if policy_type == "robust":
         policy = RobustPolicy(lambda_adv=LAMBDA_BASE, B_max=B_MAX)
     else:
-        policy = AdaptivePolicy(lambda_adv=LAMBDA_BASE, B_max=B_MAX, threshold=5.0)
+        ak = dict(policy_kwargs or {})
+        ak.setdefault("threshold", 5.0)
+        policy = AdaptivePolicy(lambda_adv=LAMBDA_BASE, B_max=B_MAX, **ak)
         # Lets detection_delay/false_alarm properties attribute triggers.
         policy.surge_start_time = surge_start
 
