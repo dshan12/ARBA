@@ -24,10 +24,51 @@ Cost model (conservative, undergrad-friendly):
   At most B_max beds can be occupied per hour, so per-hour cost <= C_max
   where C_max = B_max * w_crit = 2000.  Any linear bound using C_max is
   valid, even if loose.
+
+  Expected-cost model (tighter, same validity argument in expectation):
+  The acuity mix is 10% critical / 30% urgent / 60% routine with weights
+  100/10/1, so the mean weight per occupied bed is w_bar = 13.1 and the
+  expected per-hour cost is bounded by C_bar = B_max * w_bar = 262.
+  Every theorem below is stated with BOTH C_max (worst case) and C_bar
+  (expected case); the two differ by the constant factor
+  C_max / C_bar = 100 / 13.1 ≈ 7.6, i.e. C_bar tightens every linear
+  term ~7.6x with no change to the asymptotics.
 """
 
 import numpy as np
 from scipy import stats as _stats
+
+# ---------------------------------------------------------------------------
+# Per-hour cost bounds: worst-case C_max vs expected C_bar
+# ---------------------------------------------------------------------------
+
+#: Worst-case weight of a single occupied bed (critical patient).
+W_CRIT = 100.0
+#: Mean weight per occupied bed under the 10/30/60 acuity mix (task spec).
+W_BAR = 13.1
+
+
+def worst_cost_bound(B_max: int) -> float:
+    """Worst-case per-hour cost C_max = B_max * w_crit (all beds critical)."""
+    return float(B_max * W_CRIT)
+
+
+def expected_cost_bound(B_max: int) -> float:
+    """Expected per-hour cost C_bar = B_max * w_bar (acuity-mix average)."""
+    return float(B_max * W_BAR)
+
+
+def _per_hour_cost(B_max: int, cost: str = "worst") -> float:
+    """Select the per-hour cost bound.
+
+    cost="worst"    -> C_max = B_max * 100 (valid pathwise, loose ~7.6x).
+    cost="expected" -> C_bar = B_max * 13.1 (valid in expectation, tighter).
+    """
+    if cost == "worst":
+        return worst_cost_bound(B_max)
+    if cost == "expected":
+        return expected_cost_bound(B_max)
+    raise ValueError(f'cost must be "worst" or "expected", got {cost!r}')
 
 # ---------------------------------------------------------------------------
 # Sublinearity diagnostic (empirical, NOT a theorem)
@@ -133,6 +174,42 @@ def _overshoot_bound(lambda_0: float, lambda_1: float) -> float:
     return np.log(r) * lambda_1
 
 
+def _overshoot_tight(lambda_0: float, lambda_1: float) -> float:
+    """Tighter overshoot bound via Lorden Lemma 2: kappa <= E[Y_+^2]/E[Y].
+
+    Closed form for Poisson (no summation needed).  Write Y = c*X - d with
+    c = log(lambda_1/lambda_0), d = lambda_1 - lambda_0, X~Poisson(lambda_1)
+    under P_1.  Then E_1[Y] = D_KL and Var_1(Y) = c^2 * lambda_1, so
+    E_1[Y^2] = c^2 * lambda_1 + D_KL^2.  Since Y_+^2 <= Y^2 pointwise,
+    E[Y_+^2] <= c^2 * lambda_1 + D_KL^2, and Lorden (1971) Lemma 2 gives
+
+        kappa <= E_1[Y_+^2] / E_1[Y] <= (c^2 * lambda_1 + D_KL^2) / D_KL
+                                     = c^2 * lambda_1 / D_KL + D_KL.
+
+    Undergrad intuition: the crude bound E[max(0,Y)] counts every positive
+    wiggle at face value; the Lemma-2 bound divides the second moment by
+    the drift, which discounts the frequent tiny crossings.
+
+    Verified numbers (see also Monte Carlo test in tests/test_cusum.py):
+      10 -> 12: tight = 2.31, crude = 2.19  (crude wins; take the min)
+      10 -> 30: tight = 15.75, crude = 32.96 (tight wins, ~2.1x smaller)
+    True simulated overshoot is ~0.44 (10->12) and ~9.1 (10->30), so the
+    tight bound is conservative by ~5x / ~1.7x (vs ~5x / ~3.6x crude).
+    Callers should use min(_overshoot_bound, _overshoot_tight).
+    """
+    r = lambda_1 / lambda_0
+    c = np.log(r)
+    kl = _poisson_kl(lambda_1, lambda_0)
+    kl = max(kl, 1e-10)
+    return (c * c * lambda_1 + kl * kl) / kl
+
+
+def _overshoot_best(lambda_0: float, lambda_1: float) -> float:
+    """Elementwise minimum of the crude and Lorden-Lemma-2 overshoot bounds."""
+    return min(_overshoot_bound(lambda_0, lambda_1),
+               _overshoot_tight(lambda_0, lambda_1))
+
+
 # ---------------------------------------------------------------------------
 # Theorem 1 : Lorden detection delay  (correct, with overshoot)
 # ---------------------------------------------------------------------------
@@ -146,7 +223,8 @@ def _overshoot_bound(lambda_0: float, lambda_1: float) -> float:
 #  A4  E[tau] < oo (holds because Y has finite second moment; Poisson
 #      tails are sub-exponential).
 
-def _lorden_delay(h: float, lambda_0: float, lambda_1: float) -> float:
+def _lorden_delay(h: float, lambda_0: float, lambda_1: float,
+                  overshoot: str = "crude") -> float:
     """E_1[tau - tau* | tau >= tau*] <= (h + kappa)/D_KL.
 
     This is Lorden (1971) Theorem 1, specialized to Poisson.
@@ -162,7 +240,15 @@ def _lorden_delay(h: float, lambda_0: float, lambda_1: float) -> float:
     """
     kl = _poisson_kl(lambda_1, lambda_0)
     kl = max(kl, 1e-10)
-    kappa = _overshoot_bound(lambda_0, lambda_1)
+    if overshoot == "crude":
+        kappa = _overshoot_bound(lambda_0, lambda_1)
+    elif overshoot == "tight":
+        kappa = _overshoot_tight(lambda_0, lambda_1)
+    elif overshoot == "best":
+        kappa = _overshoot_best(lambda_0, lambda_1)
+    else:
+        raise ValueError(
+            f'overshoot must be "crude", "tight" or "best", got {overshoot!r}')
     # Tighter bound used in code: (h + kappa)/kl .  When kappa <= D_KL the
     # historical +1 form (h+D_KL)/D_KL is a corollary; we keep the tighter one.
     return (h + kappa) / kl
@@ -223,6 +309,8 @@ def bound_adaptive_regret(
     Lambda_max: float = 50.0,
     M: int = 1,
     h: float | None = None,
+    cost: str = "worst",
+    overshoot: str = "crude",
 ) -> float:
     """Upper bound on E[ R_adaptive(T) ]  (Theorem 3, corrected).
 
@@ -243,10 +331,10 @@ def bound_adaptive_regret(
       R_detect: [tau*, tau)  stale Gamma, cost C_max per hour, length = delay
       R_post  : [tau, T]  re-centered, per-step < C_max, OCO refinement O(log)
 
-    Bound returned:
-      R(T) <=  C_max * (h + kappa)/D_KL_min                (detection, Lorden)
-               + M * (C_max + Lambda_max*lambda_1/2 * log T) (post, Hazan)
-               + M * C_max * max(0, T - tau_hat) * rho      (linear tail, rho<1)
+    Bound returned (C = C_max under cost="worst", C_bar under cost="expected"):
+      R(T) <=  C * (h + kappa)/D_KL_min                        (detection)
+                + M * (C + Lambda_max*lambda_1/2 * log T)       (post, Hazan)
+                + M * C * max(0, T - tau_hat) * rho             (linear tail)
 
       The last term is the unavoidable linear price of the horizon after
       the shift — the static robust also pays linear, but adaptive pays a
@@ -282,6 +370,10 @@ def bound_adaptive_regret(
     Lambda_max : float  domain upper bound (50)
     M : int  max number of shifts (separate from B_max; default 1)
     h : float|None  threshold; default log(T+1) (theory) or 5.0 (paper empirical)
+    cost : str  "worst" (default, C_max; preserves legacy numerics exactly)
+        or "expected" (C_bar; ~7.6x tighter, valid in expectation).
+    overshoot : str  "crude" (default, preserves legacy numerics),
+        "tight" (Lorden Lemma 2 closed form) or "best" (min of both).
 
     Returns
     -------
@@ -295,14 +387,23 @@ def bound_adaptive_regret(
     kl = max(kl, 1e-10)
 
     h_val = float(h) if h is not None else float(np.log(T + 1))
-    kappa = _overshoot_bound(lambda_0, lambda_1)
+    if overshoot == "crude":
+        kappa = _overshoot_bound(lambda_0, lambda_1)
+    elif overshoot == "tight":
+        kappa = _overshoot_tight(lambda_0, lambda_1)
+    elif overshoot == "best":
+        kappa = _overshoot_best(lambda_0, lambda_1)
+    else:
+        raise ValueError(
+            f'overshoot must be "crude", "tight" or "best", got {overshoot!r}')
 
-    # Per-hour max cost (conservative).  Use B_max beds * w_crit 100.
-    C_max = float(B_max * 100)
+    # Per-hour cost bound: C_max (worst case) or C_bar (expected acuity mix).
+    C = _per_hour_cost(B_max, cost)
+    C_max = worst_cost_bound(B_max)
 
-    # Detection phase: C_max * expected delay
+    # Detection phase: C * expected delay
     delay = (h_val + kappa) / kl
-    R_detect = C_max * delay
+    R_detect = C * delay
 
     # Post-detection OCO refinement (logarithmic).  Use Hazan-correct form.
     # For M shifts, additive.  For T_rem we upper-bound by T.
@@ -317,11 +418,15 @@ def bound_adaptive_regret(
     # Full regret vs oracle V* adds  rho*C_max*(T - E[tau]) which is linear
     # with improved slope; we include a note but do not add it to number
     # so the bound stays O(log T) in head-line form.
-    # To keep a single scalar, we return R_detect + R_post_oco + M*C_max.
-    # The extra M*C_max accounts for one hour of worst-case cost per shift
+    # To keep a single scalar, we return R_detect + R_post_oco + M*C.
+    # The extra M*C accounts for one hour of cost per shift
     # after detection due to MLE window w=6.
+    # NOTE: legacy callers (and tests/test_stress.py) use cost="worst" and
+    # overshoot="crude", for which C == C_max and this line is identical to
+    # the historical  M*R_detect + R_post_oco + M*C_max.  Do not change the
+    # default branch without updating that test.
 
-    total = M * R_detect + R_post_oco + M * C_max
+    total = M * R_detect + R_post_oco + M * C
 
     # Backward-compatible scaling: old code multiplied by B_max (as M).
     # If caller passed B_max as M (historic), total is similar.  If caller
@@ -338,3 +443,126 @@ def bound_adaptive_regret(
     # we also provide the old /kl scaling as an alternative view; the
     # conservative bound above is the one we return.
     return float(total)
+
+
+# ---------------------------------------------------------------------------
+# Theorem 3a : adaptive GAIN vs static robust (O(log T) overhead + slope win)
+# Theorem 3b : TOTAL regret vs oracle (linear, improved slope rho)
+# ---------------------------------------------------------------------------
+# The old single "Theorem 3" mixed two different comparisons in one display:
+#   (i)  gain over the static robust policy  -> O(log T) overhead plus a
+#        linear term with strictly better slope, and
+#   (ii) total regret vs the hindsight oracle V* -> linear in T, but with
+#        slope rho*C < C paid by the static robust policy.
+# We split them.  Both are stated with C = C_max ("worst") or C_bar
+# ("expected"); asymptotics are identical, constants differ by ~7.6x.
+
+def _rho(Gamma_eff: float, Gamma: float) -> float:
+    """Improved-slope coefficient rho = Gamma_eff / Gamma.
+
+    Gamma      : static robust budget (paper uses 0.2).
+    Gamma_eff  : post-detection residual budget after re-centering the
+                 uncertainty set at the sliding-window MLE.  Because the
+                 re-centered set covers the true lambda_1, the residual
+                 miscoverage is smaller than the stale static miscoverage,
+                 so Gamma_eff < Gamma and rho < 1 (empirically 0.6--0.8).
+    """
+    if Gamma <= 0:
+        raise ValueError(f"Gamma must be > 0, got {Gamma}")
+    return float(Gamma_eff / Gamma)
+
+
+def bound_adaptive_gain(
+    T: int,
+    delta_min: float,
+    B_max: int,
+    lambda_0: float = 10.0,
+    *,
+    M: int = 1,
+    h: float | None = None,
+    cost: str = "worst",
+    overshoot: str = "best",
+    Gamma: float = 0.2,
+    Gamma_eff: float = 0.12,
+) -> dict:
+    """Theorem 3a -- adaptive gain vs the static robust policy.
+
+    Returns a dict with:
+      overhead   : O(log T) detection + OCO overhead beyond an oracle that
+                   knew tau*,  C*(h+kappa)/D_KL + M*(lambda_1/2)*log(T+1).
+      slope_win  : per-hour linear saving vs static robust after detection,
+                   (1 - rho) * C  with rho = Gamma_eff/Gamma.
+      rho        : explicit improved-slope coefficient (< 1).
+      C          : per-hour cost bound used (C_max or C_bar).
+      delay      : Lorden detection-delay bound (hours).
+
+    Reading: the adaptive policy pays only `overhead` = O(log T) more than
+    an oracle that knew the change point, while every post-detection hour
+    costs `slope_win` less than the static robust policy.  The cumulative
+    gap R^robust - R^adapt therefore grows as (1-rho)*C*T - O(log T):
+    linear improvement with logarithmic overhead.
+    """
+    if delta_min <= 0.0 or T <= 0:
+        return {"overhead": float("inf"), "slope_win": 0.0,
+                "rho": _rho(Gamma_eff, Gamma), "C": _per_hour_cost(B_max, cost),
+                "delay": float("inf")}
+    lambda_1 = lambda_0 + delta_min
+    kl = max(_poisson_kl(lambda_1, lambda_0), 1e-10)
+    h_val = float(h) if h is not None else float(np.log(T + 1))
+    if overshoot == "crude":
+        kappa = _overshoot_bound(lambda_0, lambda_1)
+    elif overshoot == "tight":
+        kappa = _overshoot_tight(lambda_0, lambda_1)
+    elif overshoot == "best":
+        kappa = _overshoot_best(lambda_0, lambda_1)
+    else:
+        raise ValueError(
+            f'overshoot must be "crude", "tight" or "best", got {overshoot!r}')
+    C = _per_hour_cost(B_max, cost)
+    rho = _rho(Gamma_eff, Gamma)
+    delay = (h_val + kappa) / kl
+    overhead = M * C * delay + M * (lambda_1 / 2.0) * np.log(T + 1) + M * C
+    return {"overhead": float(overhead), "slope_win": float((1.0 - rho) * C),
+            "rho": float(rho), "C": float(C), "delay": float(delay)}
+
+
+def bound_total_vs_oracle(
+    T: int,
+    delta_min: float,
+    B_max: int,
+    lambda_0: float = 10.0,
+    *,
+    M: int = 1,
+    h: float | None = None,
+    cost: str = "worst",
+    overshoot: str = "best",
+    Gamma: float = 0.2,
+    Gamma_eff: float = 0.12,
+    tau_star: float = 24.0,
+) -> dict:
+    """Theorem 3b -- total regret vs the hindsight oracle V*.
+
+    Returns a dict with:
+      total   : C*tau* + C*(h+kappa)/D_KL + M*(lambda_1/2)*log(T+1)
+                + rho*C*(T - tau*)^+   (linear in T, slope rho*C).
+      rho     : Gamma_eff/Gamma (< 1); the static robust counterpart pays
+                slope C per hour, so adaptation cuts the linear slope by
+                the factor rho.
+      (plus C, delay, overhead as in Theorem 3a for cross-reference).
+
+    Worked example (T=48, 10->12, h=log(49), C_bar=262, best kappa=2.19):
+      delay = (3.89+2.19)/0.1879 ~= 32.4h, overhead ~= 262*32.4 + 23 ~= 8.5k
+      (vs ~65k under C_max: same slope story, ~7.6x smaller constants).
+    """
+    g = bound_adaptive_gain(T, delta_min, B_max, lambda_0, M=M, h=h,
+                            cost=cost, overshoot=overshoot,
+                            Gamma=Gamma, Gamma_eff=Gamma_eff)
+    C, rho = g["C"], g["rho"]
+    linear_tail = rho * C * max(0.0, T - tau_star)
+    pre = C * max(0.0, min(tau_star, T))
+    # overhead already contains detection + OCO + M*C window-fill terms.
+    total = pre + g["overhead"] + M * linear_tail if np.isfinite(g["overhead"]) \
+        else float("inf")
+    return {"total": float(total), "linear_tail": float(M * linear_tail),
+            "pre": float(pre), "rho": float(rho), "C": float(C),
+            "delay": float(g["delay"]), "overhead": float(g["overhead"])}
