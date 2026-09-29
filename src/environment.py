@@ -22,10 +22,17 @@ class EDEnvironment:
         surge_duration: int = 20,
         acuity_composition: dict[Acuity, float] | None = None,
         seed: int = 42,
+        amplitude: float = 0.3,
+        phase: float = np.pi / 2,
     ):
         self.env = simpy.Environment()
         self.B_max = B_max
         self.lambda_base = lambda_base
+        # Diurnal shape: set from calibration (e.g. MIMIC) or left at the
+        # NHAMCS default. Previously hardcoded in lambda_t(), which silently
+        # ignored calibrated values.
+        self.amplitude = amplitude
+        self.phase = phase
         self.surge_start = surge_start
         self.surge_mult = surge_mult
         self.surge_duration = surge_duration
@@ -81,7 +88,7 @@ class EDEnvironment:
         if hasattr(self, "drift_rate"):
             drift_hours = max(0, t - self.drift_start)
             base *= (1 + self.drift_rate) ** drift_hours
-        rate = base * (1 + 0.3 * np.sin(2 * np.pi * t / 24 + np.pi / 2))
+        rate = base * (1 + self.amplitude * np.sin(2 * np.pi * t / 24 + self.phase))
         if (
             self.surge_start is not None
             and self.surge_start <= t < self.surge_start + self.surge_duration

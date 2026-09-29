@@ -32,27 +32,52 @@ def run_single_rep(
     phase: float,
     duration: float = DURATION,
     B_max: int = B_MAX,
+    acuity_mix: dict | None = None,
+    surge_start: int | None = 24,
+    surge_mult: float = 3.0,
+    surge_duration: int = 12,
 ) -> dict:
-    """Run one replication comparing robust vs adaptive on MIMIC params."""
-    env_r = EDEnvironment(
-        B_max=B_max,
-        lambda_base=lambda_base,
-        seed=seed,
-    )
-    env_a = EDEnvironment(
-        B_max=B_max,
-        lambda_base=lambda_base,
-        seed=seed,
-    )
+    """Run one replication comparing robust vs adaptive on MIMIC params.
 
-    # Override NHPP params with MIMIC-calibrated values
-    env_r.amplitude = amplitude
-    env_r.phase = phase
-    env_a.amplitude = amplitude
-    env_a.phase = phase
+    Applies the MIMIC-calibrated diurnal shape AND acuity mix, and runs the
+    same flash-flood surge as the main experiments. The previous version set
+    ``env.amplitude`` after construction (ignored, since lambda_t() hardcoded
+    0.3), never passed ``acuity_mix`` (so it silently ran the NHAMCS 10/30/60
+    mix while reporting "MIMIC validation"), and ran with no surge at all --
+    which is why it reported a 0% difference.
+    """
+    from src.patient import Acuity
+
+    # Keys may be Acuity members, their .value ("critical"), or bare names
+    # ("CRITICAL") depending on the calibrator's output format.
+    def _key(k):
+        if isinstance(k, Acuity):
+            return k
+        try:
+            return Acuity(k)
+        except ValueError:
+            return Acuity[str(k).upper()]
+
+    mix = {_key(k): float(v) for k, v in acuity_mix.items()} if acuity_mix else None
+
+    def make_env():
+        return EDEnvironment(
+            B_max=B_max,
+            lambda_base=lambda_base,
+            seed=seed,
+            amplitude=amplitude,
+            phase=phase,
+            acuity_composition=mix,
+            surge_start=surge_start,
+            surge_mult=surge_mult,
+            surge_duration=surge_duration,
+        )
+
+    env_r, env_a = make_env(), make_env()
 
     robust = RobustPolicy(lambda_adv=lambda_base, B_max=B_max)
     adaptive = AdaptivePolicy(lambda_adv=lambda_base, B_max=B_max)
+    adaptive.surge_start_time = surge_start
 
     pat_r = env_r.run(duration=duration, allocation_policy=robust)
     pat_a = env_a.run(duration=duration, allocation_policy=adaptive)
@@ -63,12 +88,22 @@ def run_single_rep(
     def compute_cost(patients) -> float:
         total = 0.0
         for p in patients:
+            if getattr(p, "diverted", False):
+                total += float(getattr(p, "divert_cost", 4.0))
+                continue
             w = p.wait_time if p.service_start is not None else duration
             total += ACUITY_WEIGHTS[p.acuity] * w
         return total
 
     cost_r = compute_cost(pat_r)
     cost_a = compute_cost(pat_a)
+
+    trigger = adaptive.trigger_times[0] if adaptive.trigger_times else None
+    detect_delay = (
+        float(trigger - surge_start)
+        if trigger is not None and surge_start is not None and trigger >= surge_start
+        else float("nan")
+    )
 
     return {
         "robust_cost": cost_r,
@@ -77,6 +112,8 @@ def run_single_rep(
         "robust_regret": cost_r - V_star,
         "adaptive_regret": cost_a - V_star,
         "n_patients": len(pat_r),
+        "n_diverted": sum(1 for p in pat_a if getattr(p, "diverted", False)),
+        "detect_delay": detect_delay,
     }
 
 
@@ -88,7 +125,12 @@ def main():
                         help="Number of replications")
     parser.add_argument("--duration", type=float, default=DURATION,
                         help="Simulation duration (hours)")
+    parser.add_argument("--surge-start", type=int, default=24,
+                        help="Surge onset hour; pass a negative value for no surge")
+    parser.add_argument("--surge-mult", type=float, default=3.0,
+                        help="Surge rate multiplier")
     args = parser.parse_args()
+    surge_start = None if args.surge_start < 0 else args.surge_start
 
     # Get MIMIC-calibrated parameters
     if args.synthetic:
@@ -110,6 +152,8 @@ def main():
 
     robust_regrets = []
     adaptive_regrets = []
+    n_diverted = []
+    detect_delays = []
 
     for rep in range(args.reps):
         seed = 42 + rep
@@ -119,11 +163,17 @@ def main():
             amplitude=amplitude,
             phase=phase,
             duration=args.duration,
+            acuity_mix=params.get("acuity_mix"),
+            surge_start=args.surge_start,
+            surge_mult=args.surge_mult,
         )
         robust_regrets.append(result["robust_regret"])
         adaptive_regrets.append(result["adaptive_regret"])
+        n_diverted.append(result["n_diverted"])
+        detect_delays.append(result["detect_delay"])
         print(f"  Rep {rep+1:2d}/{args.reps}: robust={result['robust_regret']:.0f} "
-              f"adaptive={result['adaptive_regret']:.0f} V*={result['V_star']:.0f}")
+              f"adaptive={result['adaptive_regret']:.0f} V*={result['V_star']:.0f} "
+              f"diverted={result['n_diverted']} delay={result['detect_delay']}")
 
     rr = np.array(robust_regrets)
     ar = np.array(adaptive_regrets)
@@ -146,14 +196,30 @@ def main():
     pct = (improvement / rm * 100) if rm != 0 else 0
     print(f"{'Improvement':<25} {improvement:<15.0f} ({pct:.1f}%)")
 
+    from scipy import stats as _st
+    if len(robust_regrets) > 1 and np.std(rr - ar) > 0:
+        tstat, pval = _st.ttest_rel(rr, ar)
+        try:
+            _, wval = _st.wilcoxon(rr, ar)
+        except ValueError:
+            wval = float("nan")
+        print(f"{'Paired t':<25} {tstat:<15.2f} p={pval:.3e}")
+        print(f"{'Wilcoxon p':<25} {wval:.3e}")
+    dd = np.array([d for d in detect_delays if not np.isnan(d)])
+    if len(dd):
+        print(f"{'Mean detect delay (h)':<25} {np.mean(dd):.2f}")
+    print(f"{'Mean diverted':<25} {np.mean(n_diverted):.1f}")
+
     # Save CSV
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     csv_path = RESULTS_DIR / f"mimic_validation_{args.reps}rep.csv"
     with open(csv_path, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["rep", "robust_regret", "adaptive_regret", "source"])
+        writer.writerow(["rep", "robust_regret", "adaptive_regret",
+                         "n_diverted", "detect_delay", "source"])
         for rep in range(args.reps):
-            writer.writerow([rep, robust_regrets[rep], adaptive_regrets[rep], params["source"]])
+            writer.writerow([rep, robust_regrets[rep], adaptive_regrets[rep],
+                             n_diverted[rep], detect_delays[rep], params["source"]])
         writer.writerow([])
         writer.writerow(["robust_mean", rm])
         writer.writerow(["robust_ci95", rci])
@@ -161,6 +227,9 @@ def main():
         writer.writerow(["adaptive_ci95", aci])
         writer.writerow(["improvement", improvement])
         writer.writerow(["improvement_pct", pct])
+        writer.writerow(["mean_diverted", float(np.mean(n_diverted))])
+        if len(dd):
+            writer.writerow(["mean_detect_delay", float(np.mean(dd))])
 
     print(f"\nResults saved to {csv_path}")
     write_manifest(
