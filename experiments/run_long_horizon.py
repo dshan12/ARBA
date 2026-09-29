@@ -1,23 +1,37 @@
-"""Long-horizon (T=168h) experiment: Flash Flood + Baseline, both policies.
+"""Long-horizon (T=168h) experiment measuring the *adaptive gain curve*.
 
-The T=48h horizon is too short to distinguish log vs linear regret growth.
-This script reuses SimulationRunner (no duplicated env/policy wiring) and
-records hourly cumulative-regret trajectories so growth exponents can be fit.
+Why this script exists
+----------------------
+The T=48h headline experiments are too short to say anything about regret
+growth rates, and the honest statement in the paper is that total regret
+versus a hindsight oracle is linear with a smaller slope (Theorem 2a), while
+only the detection-plus-estimation overhead is O(log T) (Theorem 2b).  To test
+that prediction we need a long horizon and an estimable growth statistic.
 
-Cumulative regret at hour t is defined as
-    cum_cost(t) - V_star * (t / T),
-where cum_cost(t) is the acuity-weighted wait cost of patients arrived by t
-(unserved patients penalized with the full horizon, as in SimulationRunner)
-and V_star is the full-horizon hindsight optimum, linearly prorated. The
-prorating is an approximation; the trajectory *shape* (log vs linear) is
-what distinguishes the growth regimes.
+The key simplification: the regret GAIN cancels the oracle exactly.
 
-Usage:
-    python -m experiments.run_long_horizon [--duration 168] [--reps 15]
+    G(t) = R_robust(t) - R_adaptive(t)
+         = [C_robust(t) - V*(t)] - [C_adaptive(t) - V*(t)]
+         = C_robust(t) - C_adaptive(t)
+
+The hindsight optimum V*(t) is computed ONCE per replication from the same
+arrival stream and shared by both policies, so it drops out of the difference.
+This removes the main approximation in earlier versions of this script, which
+prorated the full-horizon V* linearly and produced a curve whose sign depended
+on the proration convention rather than on either policy.
+
+Theorem 2(a) predicts G(t) ~ (1 - rho) * C * (t - tau*)^+ : linear in t after
+the change point, with a constant per-hour margin.  That is a sharp,
+falsifiable prediction, and it is what this script measures.
 
 Output: results/long_horizon.csv with columns
-(rep, t, policy, cumulative_regret) plus a scenario column (the two
-scenarios are stacked in one file), and a .manifest.json sidecar.
+    (scenario, rep, t, policy, cumulative_cost, gain_vs_robust)
+where cumulative_cost is the oracle-free realized cost curve and
+gain_vs_robust is G(t) (populated for both policy rows; 0 for the robust row
+by definition).  A .manifest.json sidecar records provenance.
+
+Usage:
+    python -m experiments.run_long_horizon [--duration 168] [--reps 20]
 """
 
 from __future__ import annotations
@@ -34,8 +48,12 @@ from src.simulation import SimulationRunner
 
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
 
+# Creeping Crisis is included because it produced the largest gain at T=48
+# (39.2%) and its 36h drift window is the regime where a sustained per-hour
+# margin should be most visible.  Acuity Flip is omitted: its 2.3% gain is
+# within the noise of a 15-rep long run and would only add runtime.
 SCENARIOS: dict[str, dict] = {
-    "baseline": {"scenario": None, "scenario_params": None},
+    "baseline": {"scenario": None, "scenario_params": None, "tau_star": None},
     "flash_flood": {
         "scenario": "flash_flood",
         "scenario_params": {
@@ -43,38 +61,54 @@ SCENARIOS: dict[str, dict] = {
             "surge_mult": 3.0,
             "surge_duration": 12,
         },
+        "tau_star": 24,
+    },
+    "creeping_crisis": {
+        "scenario": "creeping_crisis",
+        "scenario_params": {
+            "surge_start": 12,
+            "surge_mult": 2.5,
+            "surge_duration": 36,
+            "drift_rate": 0.01,
+            "drift_start": 12,
+        },
+        "tau_star": 12,
     },
 }
 
 
-def hourly_cumulative_regret(patients, V_star: float, duration: float) -> np.ndarray:
-    """Hourly cumulative regret trajectory for one run."""
+def hourly_cumulative_cost(patients, duration: float) -> np.ndarray:
+    """Oracle-free hourly cumulative realized cost for one run.
+
+    A patient's entire weighted-wait cost is charged in the hour they arrive
+    (their waiting is determined by that decision), which makes the curve
+    monotone and interpretable.  Diverted patients contribute their fixed
+    divert cost.  Never-served patients contribute weight * full horizon,
+    matching the headline cost accounting in `SimulationRunner`.
+    """
     n_hours = int(np.ceil(duration))
-    hourly_cost = np.zeros(n_hours)
+    hourly = np.zeros(n_hours)
     for p in patients:
         h = int(p.arrival_time)
         if h >= n_hours:
             continue
         if getattr(p, "diverted", False):
-            hourly_cost[h] += float(getattr(p, "divert_cost", 4.0))
+            hourly[h] += float(getattr(p, "divert_cost", 4.0))
             continue
         w = duration if p.service_start is None else p.wait_time
-        hourly_cost[h] += ACUITY_WEIGHTS[p.acuity] * w
-    cum_cost = np.cumsum(hourly_cost)
-    # Linearly prorated oracle share (see module docstring).
-    oracle_share = V_star * (np.arange(1, n_hours + 1) / duration)
-    return cum_cost - oracle_share
+        hourly[h] += ACUITY_WEIGHTS[p.acuity] * w
+    return np.cumsum(hourly)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Long-horizon regret experiment")
+    parser = argparse.ArgumentParser(description="Long-horizon adaptive-gain experiment")
     parser.add_argument("--duration", type=float, default=168.0)
-    parser.add_argument("--reps", type=int, default=15)
+    parser.add_argument("--reps", type=int, default=20)
     parser.add_argument("--lambda-base", type=float, default=10.0)
     parser.add_argument("--b-max", type=int, default=20)
     parser.add_argument("--seed-base", type=int, default=3000)
     parser.add_argument(
-        "--scenarios", nargs="+", default=["baseline", "flash_flood"],
+        "--scenarios", nargs="+", default=["baseline", "flash_flood", "creeping_crisis"],
         choices=list(SCENARIOS),
     )
     args = parser.parse_args()
@@ -87,6 +121,8 @@ def main() -> None:
         cfg = SCENARIOS[scenario_name]
         print(f"  Scenario: {scenario_name}")
         for rep, seed in enumerate(seeds):
+            curves: dict[str, np.ndarray] = {}
+            meta: dict[str, dict] = {}
             for policy_type in ("robust", "adaptive"):
                 runner = SimulationRunner(
                     B_max=args.b_max, duration=args.duration, seed=seed
@@ -98,23 +134,41 @@ def main() -> None:
                     scenario_params=cfg["scenario_params"],
                     return_patients=True,
                 )
-                traj = hourly_cumulative_regret(
-                    metrics["patients"], metrics["V_star"], args.duration
+                curves[policy_type] = hourly_cumulative_cost(
+                    metrics["patients"], args.duration
                 )
-                for t, cr in enumerate(traj):
+                meta[policy_type] = metrics
+
+            # Oracle-free gain: the shared hindsight optimum cancels exactly.
+            gain = curves["robust"] - curves["adaptive"]
+
+            for t in range(len(gain)):
+                for policy_type in ("robust", "adaptive"):
                     rows.append({
                         "scenario": scenario_name,
                         "rep": rep,
                         "t": t,
                         "policy": policy_type,
-                        "cumulative_regret": round(float(cr), 2),
+                        "cumulative_cost": round(float(curves[policy_type][t]), 2),
+                        "gain_vs_robust": round(float(gain[t]), 2),
+                        "n_diverted": int(
+                            meta["adaptive"].get("n_diverted", 0)
+                        ) if policy_type == "adaptive" else 0,
+                        "tau_star": cfg["tau_star"] if cfg["tau_star"] is not None else -1,
                     })
-            print(f"    rep {rep + 1}/{args.reps} done")
+            print(f"    rep {rep + 1}/{args.reps}  "
+                  f"final gain={gain[-1]:.0f}  "
+                  f"diverted={meta['adaptive'].get('n_diverted', 0)}")
+            _ = meta["adaptive"].get("V_star")  # oracle still recorded by runner
 
     csv_path = RESULTS_DIR / "long_horizon.csv"
     with open(csv_path, "w", newline="") as f:
         writer = csv.DictWriter(
-            f, fieldnames=["scenario", "rep", "t", "policy", "cumulative_regret"]
+            f,
+            fieldnames=[
+                "scenario", "rep", "t", "policy",
+                "cumulative_cost", "gain_vs_robust", "n_diverted", "tau_star",
+            ],
         )
         writer.writeheader()
         writer.writerows(rows)
@@ -128,7 +182,8 @@ def main() -> None:
             "B_max": args.b_max,
             "scenarios": args.scenarios,
             "scenario_configs": {k: SCENARIOS[k] for k in args.scenarios},
-            "cumulative_regret_def": "cum_cost(t) - V_star*(t/T)",
+            "cost_def": "weight*wait charged in arrival hour; diverted=divert_cost; unserved=weight*duration",
+            "gain_def": "G(t)=C_robust(t)-C_adaptive(t) (oracle cancels exactly)",
         },
         seeds=seeds,
     )
