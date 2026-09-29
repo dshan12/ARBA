@@ -11,7 +11,9 @@
 
 ## Abstract
 
-Robust optimization is a leading framework for decision-making under uncertainty, but it assumes a fixed uncertainty set over the planning horizon. This assumption fails in dynamic environments where the underlying distribution shifts abruptly. We address this limitation by coupling a Poisson Cumulative Sum (CUSUM) sequential change detector with an online robust allocation policy. When the CUSUM statistic crosses a calibrated threshold, the policy re-centers its box uncertainty set via sliding-window maximum likelihood estimation and expands its robustness budget. The detection delay is bounded by Lorden's inequality, and the post-detection regret follows from standard online convex optimization bounds. In a SimPy discrete-event simulation of a 20-bed emergency department calibrated to NHAMCS parameters, the adaptive policy achieves 17--29% cumulative regret reduction over a static robust baseline across four non-stationary scenarios (all p < 0.001). A MIMIC-IV validation pipeline confirms 21.5% regret reduction under real-data-calibrated parameters.
+Robust optimization is a leading framework for decision-making under uncertainty, but it assumes a fixed uncertainty set over the planning horizon. This assumption fails in dynamic environments where the underlying distribution shifts abruptly. We address this limitation by coupling a Poisson Cumulative Sum (CUSUM) sequential change detector with **admission control**: once the detector confirms a surge, routine arrivals are diverted to alternate care at a fixed cost, while $\Gamma$-matched reservation handles the remaining load. The detection delay is bounded by Lorden's inequality. We state an honest two-part regret claim: the *gap* to a static robust baseline grows linearly after detection, while only the detection-plus-estimation *overhead* relative to a shift-oracle is $O(\log T)$ --- total regret versus a hindsight oracle is never sublinear. In a SimPy discrete-event simulation of a 20-bed emergency department calibrated to NHAMCS parameters (30 replications, paired tests), the adaptive policy achieves **11.8%** cumulative regret reduction for an abrupt 3x step surge, **39.2%** for a sustained gradual drift, **2.3%** for an acuity composition shift, and **0.0%** with no surge --- the detector correctly never fires, which is a specificity check rather than a failure. Detection delays (2.1h step, 5.8h drift) fall within Lorden's bound with zero false alarms in 30 baseline replications. A corrected MIMIC-IV validation pipeline shows 1.8% under real-data-calibrated acuity.
+
+> **Note on prior numbers.** Earlier versions of this README reported regret reductions of 17--29% and a 21.5% MIMIC validation. Those figures were artifacts of two bugs: the adaptive arm ran with $\Gamma=0.0$ against a $\Gamma=0.2$ baseline (so "adaptation" was really a static budget difference), and the MIMIC pipeline set calibrated parameters after environment construction where they were ignored, while running no surge at all. Both are documented in the paper's negative-result audit and fixed here.
 
 ---
 
@@ -27,37 +29,41 @@ The framework consists of three components:
 
 **1. Sequential Change Detection (CUSUM)** - A Poisson log-likelihood ratio CUSUM [4, 5] monitors the arrival stream. The statistic accumulates positive evidence for a rate increase and triggers when it crosses threshold *h*. Lorden's inequality guarantees that the expected detection delay is bounded by *O(h / D_KL)*, where *D_KL* is the Kullback–Leibler divergence between pre- and post-shift distributions.
 
-**2. Robust Allocation Policy** - A gamma-robust [3] bed reservation heuristic: a fraction *Gamma* of available beds is reserved for critical patients. The reservation fraction scales with the estimated arrival rate, interpolating between nominal and worst-case operation.
+**2. Admission Control (the binding lever)** - While a surge is confirmed, routine arrivals are diverted to alternate care at a fixed cost `c_divert = 4.0` (equivalent to a routine patient waiting 4 hours) instead of queueing for a bed. This is what actually removes load from a saturated ED. A $\Gamma$-robust [3] reservation heuristic runs alongside it: critical patients draw from the full pool of available beds, while urgent and routine patients are capped at the shared (non-reserved) budget.
 
-**3. Adaptive Switching** - Upon CUSUM detection, the policy re-estimates the arrival rate via sliding-window maximum likelihood, re-centers its box uncertainty set around the new estimate, and expands the robustness budget. When the rate returns to baseline, the policy reverts to standard robust mode.
+> **Why not reservation alone?** An audited negative result: after deconfounding, CUSUM-triggered $\Gamma$ expansion on its own yields **0%** regret reduction. Under saturation, critical queues always cover any beds freed by re-reservation, so the reservation fraction never binds. Re-reservation relabels which queued patient is served first; it does not remove load. This finding is what motivates the diversion mechanism, and it is documented in the paper (Sec. 8.3) rather than buried.
 
-The total expected regret is bounded by:
+**3. Adaptive Switching** - Upon CUSUM detection, the policy re-estimates the arrival rate via sliding-window maximum likelihood, expands the effective robustness budget, and activates diversion. When the rate returns to baseline, diversion stops and the policy reverts to the static robust rule. The detector is fed hourly arrival counts *inside* the simulation loop, so detections causally affect subsequent admissions.
 
-$$R(T) \leq B_{\max} \left[ \frac{h + D_{\text{KL}}}{D_{\text{KL}}} + \frac{\lambda_1}{2 D_{\text{KL}}} \log T \right] = \mathcal{O}(\log T)$$
+The regret claim is deliberately two-part and never claims sublinear total regret:
 
-in contrast to the linear regret *O(T)* incurred by a static robust policy.
+$$\underbrace{C_{\max}\,\frac{h + \kappa}{D_{\text{KL}}}}_{\text{detection (Lorden)}} + \underbrace{\frac{\lambda_1}{2}\log T}_{\text{estimation overhead}} = \mathcal{O}(\log T)$$
+
+This bounds the *overhead* relative to an oracle that already knew the change time. Total regret versus a hindsight oracle stays **linear with a strictly smaller slope** $\rho = \Gamma_{\text{eff}}/\Gamma$ after detection, because post-detection hours still incur queueing cost.
 
 ## Key Results
 
 | Scenario | Static Robust | Adaptive | Reduction | p-value |
 |----------|:------------:|:--------:|:---------:|:-------:|
-| Baseline (normal diurnal variation) | 31,013 ± 6,960 | 21,903 ± 6,099 | **29.4%** | <0.001 |
-| Flash Flood (step-shift 3× surge) | 53,607 ± 3,882 | 44,205 ± 3,650 | **17.5%** | <0.001 |
-| Creeping Crisis (gradual 2.5× drift) | 46,978 ± 4,481 | 37,738 ± 4,339 | **19.7%** | <0.001 |
-| Acuity Flip (composition shift) | 42,613 ± 4,471 | 30,694 ± 4,075 | **28.0%** | <0.001 |
+| Baseline (no surge) | 30,686 ± 5,621 | 30,686 ± 5,621 | 0.0% | identical |
+| Flash Flood (step-shift 3× surge) | 79,021 ± 5,680 | 69,692 ± 5,690 | **11.8%** | <10⁻²⁶ |
+| Creeping Crisis (gradual 2.5× drift) | 52,541 ± 14,311 | 31,951 ± 14,553 | **39.2%** | <10⁻³⁶ |
+| Acuity Flip (composition shift) | 228,913 ± 8,735 | 223,744 ± 8,706 | **2.3%** | <10⁻²⁷ |
 
-*Table: Cumulative regret (mean ± 95% CI, 30 replications). All comparisons significant by paired t-test and Wilcoxon signed-rank test.*
+*Cumulative regret (mean ± 95% CI, 30 replications, t-based intervals). Paired t-tests confirmed by Wilcoxon signed-rank; 30/30 replications favor adaptive in all three surge scenarios (Cohen's d_z = 7.2, 17.0, 8.1). The baseline row is a **specificity check**: with no surge the CUSUM never fires, so the two policies are provably identical — the detector is not chasing natural diurnal variation (λ₀(1±A) = 7–13).*
 
-**Detection delay.** The CUSUM detects step shifts in 1.13 hours (Lorden bound: 3.17 h) and gradual drifts in 4.83 hours (bound: 11.42 h). Zero false alarms were recorded across all baseline replications.
+**Detection delay.** The CUSUM detects step shifts in 2.13 hours (Lorden bound: 2.93 h) and gradual drifts in 5.83 hours. Zero false alarms across all 30 baseline replications. Threshold sensitivity is mild: h = 3, 5, 8 give 12.7%, 11.3%, 9.9% on the step surge.
 
-**MIMIC-IV validation.** Under parameters calibrated from real ED data (42% critical acuity), the adaptive policy achieves 21.5% regret reduction (p < 0.001), confirming generalizability beyond synthetic calibration.
+**Equity check.** Diversion targets routine arrivals only, so critical and urgent waits are *identical* between policies in every scenario (e.g. 21.8h critical, 43.2h urgent under Flash Flood). Routine mean wait among served patients falls 46.6→45.2h (Flash Flood), 47.0→43.7h (Creeping Crisis); 212/468/118 routine patients per replication are diverted. Whether this is a welfare gain or a transfer of burden depends on how diverted patients are weighted — an equity-averse objective charging their counterfactual ED wait would score the same policy near zero.
+
+**MIMIC-IV validation.** Under parameters calibrated from real ED data (42% critical, 17% urgent, 41% routine), the adaptive policy achieves **1.8%** regret reduction (t = 37.82, p < 10⁻²⁵, 30 reps) with a 2.1h detection delay. The gain is much smaller than under NHAMCS calibration because the routine share available for diversion drops from 60% to 41% of flow. Detection itself is unaffected, confirming the detector responds to the rate shift alone.
 
 ---
 
 ## Repository Structure
 
 ```
-├── src/                  Core library (12 modules)
+├── src/                  Core library (14 modules)
 │   ├── cusum.py          Poisson CUSUM with Monte Carlo calibration
 │   ├── environment.py    SimPy discrete-event ED simulation
 │   ├── oracle.py         Hindsight MILP oracle via HiGHS
@@ -71,16 +77,20 @@ in contrast to the linear regret *O(T)* incurred by a static robust policy.
 │   ├── mimic_loader.py   MIMIC-IV data loading
 │   ├── mimic_calibrator.py   MIMIC-IV parameter calibration
 │   └── plotting.py       Publication-quality matplotlib style
-├── tests/                71 tests (unit, integration, stress, edge cases)
+├── tests/                100 tests (unit, integration, stress, edge cases, closed-loop)
 ├── experiments/          Multi-replication experiment scripts
 │   ├── run_stress_tests.py     30-rep multi-scenario comparison
 │   ├── run_calibration.py      20×15 CUSUM threshold grid
-│   ├── run_factorial.py        3^5 factorial design
-│   └── run_mimic_validation.py MIMIC-IV validation pipeline
+│   ├── run_factorial.py        Parametrized factorial sensitivity sweep
+│   ├── run_long_horizon.py     T=168h regret trajectories
+│   ├── run_mimic_validation.py MIMIC-IV validation pipeline
+│   ├── power_analysis.py       Required replications for 80% power
+│   ├── make_figures.py         Paper figures (4 vector PDFs)
+│   └── manifest.py             Run provenance (git hash, seeds, params)
 ├── dashboard/            Streamlit interactive visualization
-├── paper/                Manuscript and bibliography
+├── paper/                Manuscript (17pp) and bibliography
 ├── data/                 Calibrated parameters and MIMIC-IV demo
-└── results/              Generated experimental output
+└── results/              Generated experimental output (gitignored)
 ```
 
 ---
@@ -109,7 +119,7 @@ pip install -e .
 
 ```bash
 pytest tests/ -q
-# Expected: 69 passed
+# Expected: 100 passed
 ```
 
 ---
@@ -129,18 +139,34 @@ Output includes average wait, max wait, P95 wait, total cost, oracle cost (V*), 
 ### Reproducing Experiments
 
 ```bash
-# Full 30-replication stress test suite (4 scenarios)
+# Full 30-replication stress test suite (4 scenarios) -> results/multi_rep_*.csv
 python -m experiments.run_stress_tests
 
 # CUSUM threshold calibration (20×15 grid)
 python -m experiments.run_calibration
 
-# 3^5 factorial design sensitivity analysis
-python -m experiments.run_factorial
+# Parametrized factorial sensitivity sweep
+python -m experiments.run_factorial --gamma 0.1 0.2 0.3 --reps 10
 
-# MIMIC-IV validation
-python -m experiments.run_mimic_validation
+# T=168h long-horizon trajectories
+python -m experiments.run_long_horizon --reps 15
+
+# MIMIC-IV validation (30 reps)
+python -m experiments.run_mimic_validation --reps 30
+
+# Paper figures (writes 4 vector PDFs into paper/)
+python -m experiments.make_figures
 ```
+
+Each runner writes a `*.manifest.json` sidecar recording the git hash, UTC timestamp, parameters, and seeds, so any result can be traced to the code that produced it.
+
+### Honest Limitations
+
+- **T=48h is short.** It cannot separate logarithmic overhead from asymptotic linear growth, and we make no log-log exponent claims. T=168 runs exist (`run_long_horizon.py`) but the paper still argues from T=48.
+- **`c_divert = 4.0` is a policy parameter, not a clinical constant.** It encodes a fast-track wait assumption. Sensitivity: reduction ranges 8.2%–11.8% across `c_divert` ∈ [2, 16].
+- **Single ED, no staffing coupling.** Beds are the only scarce resource; nurse/physician rostering is out of scope.
+- **The oracle is an upper bound on V\*.** The greedy/MILP schedule is feasible, so reported regret is a lower bound on true regret and can be marginally negative (1 rep in 240).
+- **Detecting a composition shift is weak.** The CUSUM watches raw arrival counts, so the Acuity Flip scenario yields only 2.3%. An acuity-weighted detector is implemented (`weighted_cusum=True`) but off by default.
 
 ### Interactive Dashboard
 
@@ -154,7 +180,8 @@ Opens an interactive visualization with live policy comparison, regret analysis,
 
 ## Documentation
 
-- **[Paper](paper/paper.tex)** - Full manuscript with theoretical analysis and empirical results
+- **[Paper](paper/paper.tex)** - 17-page manuscript with theoretical analysis, negative-result audit, and empirical results. Builds clean with `pdflatex && bibtex && pdflatex && pdflatex` (0 errors, 0 undefined references).
+- **[Revision blueprint](docs/revision_blueprint.md)** - Venue analysis, section-by-section verdicts, and missing-citation list used to restructure the paper for Health Care Management Science.
 
 ---
 
