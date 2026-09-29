@@ -54,6 +54,19 @@ This bounds the *overhead* relative to an oracle that already knew the change ti
 
 **Equity check.** Diversion targets routine arrivals only, so critical and urgent waits are *identical* between policies in every scenario (e.g. 21.8h critical, 43.2h urgent under Flash Flood). Routine mean wait among served patients falls 46.6→45.2h (Flash Flood), 47.0→43.7h (Creeping Crisis); 212/468/118 routine patients per replication are diverted. Whether this is a welfare gain or a transfer of burden depends on how diverted patients are weighted — an equity-averse objective charging their counterfactual ED wait would score the same policy near zero.
 
+**Long-horizon gain dynamics (T=168, 20 reps).** The regret gain cancels the oracle exactly — both policies share one hindsight optimum per replication, so `G(t) = C_robust(t) − C_adaptive(t)` is estimated from realized costs with no oracle approximation. The per-hour margin tracks shift intensity rather than time:
+
+| Scenario | Segment | Gain slope (cost/h) | Gain at segment end |
+|---|---|---|---|
+| Flash Flood | during surge (t=25–40) | 2,092 | 31,791 |
+| | recovery (t=41–60) | 320 | 39,048 |
+| | plateau (t=61–168) | 13 | 40,664 |
+| Creeping Crisis | drift onset (t=13–50) | 183 | 9,569 |
+| | mid drift (t=51–120) | 1,953 | 147,625 |
+| | late (t=121–168) | 3,601 | 319,702 |
+
+Admission control earns a large per-hour margin while a shift is active and gains nothing after the ED recovers — so its value is concentrated in sustained or recurring overload, which is the operational case that matters for ED planning, rather than a single transient spike.
+
 **MIMIC-IV validation.** Under parameters calibrated from real ED data (42% critical, 17% urgent, 41% routine), the adaptive policy achieves **1.8%** regret reduction (t = 37.82, p < 10⁻²⁵, 30 reps) with a 2.1h detection delay. The gain is much smaller than under NHAMCS calibration because the routine share available for diversion drops from 60% to 41% of flow. Detection itself is unaffected, confirming the detector responds to the rate shift alone.
 
 ---
@@ -160,7 +173,7 @@ Each runner writes a `*.manifest.json` sidecar recording the git hash, UTC times
 
 ### Honest Limitations
 
-- **T=48h is short.** It cannot separate logarithmic overhead from asymptotic linear growth, and we make no log-log exponent claims. T=168 runs exist (`run_long_horizon.py`) but the paper still argues from T=48.
+- **T=48h is short.** The headline table uses T=48; a separate T=168 experiment (`run_long_horizon.py`) measures the gain curve over a week, but the growth-rate fits there are descriptive (single scenario family, autocorrelated increments), not hypothesis tests.
 - **`c_divert = 4.0` is a policy parameter, not a clinical constant.** It encodes a fast-track wait assumption. Sensitivity: reduction ranges 8.2%–11.8% across `c_divert` ∈ [2, 16].
 - **Single ED, no staffing coupling.** Beds are the only scarce resource; nurse/physician rostering is out of scope.
 - **The oracle is an upper bound on V\*.** The greedy/MILP schedule is feasible, so reported regret is a lower bound on true regret and can be marginally negative (1 rep in 240).

@@ -717,17 +717,55 @@ Admission control is the binding lever. Diverting routine arrivals at fixed cost
 
 \paragraph{Equity implications of diversion.} Because admission control is a triage decision, its distributional consequences must be reported alongside its efficiency gain. The acuity-stratified diagnostic in \texttt{results/acuity\_waits.csv} confirms the mechanism is targeted: critical and urgent waits are \emph{identical} between policies in every scenario (e.g.\ Flash Flood: 21.8h critical, 43.2h urgent), while the routine mean wait among patients who reach a bed falls modestly (Flash Flood 46.6$\to$45.2h, Creeping Crisis 47.0$\to$43.7h, Acuity Flip 46.6$\to$45.0h) with 212/468/118 routine patients per replication diverted to alternate care at $c_{\text{divert}}=4$ cost units each ($w_{\text{rout}}\times4$h of ED wait). The efficiency gain is therefore real but its welfare distribution is a genuine policy choice rather than a free improvement: under the unit-weight routine cost, diverting a patient who would have waited 45~h for $4$ is a large win, whereas an equity-averse objective charging diverted patients their counterfactual ED wait would score the same policy near zero. We report the stratified waits so that this choice is visible and auditable, and treat the multiobjective formulation as future work.
 
-\subsection{Regret Growth Over Time}
+\subsection{Long-Horizon Gain Dynamics ($T=168$)}
+\label{sec:long-horizon}
 
-Figure~\ref{fig:cumulative_regret} shows cumulative regret trajectories (mean across 30 replications) for all four scenarios. In each case, the adaptive policy's regret grows more slowly than the robust policy's after the detection point, with the gap widening monotonically over the remaining horizon.
+The $T=48$ horizon cannot separate logarithmic overhead from asymptotic linear growth, so we test Theorem~2(a) directly at $T=168$ (one week, 20 replications, paired seeds). A useful simplification makes this clean: because both policies share one hindsight optimum $V^*(t)$ per replication, the regret gain cancels the oracle exactly,
+\begin{equation}
+G(t) \equiv R^{\text{robust}}(t) - R^{\text{adapt}}(t) = C^{\text{robust}}(t) - C^{\text{adapt}}(t),
+\label{eq:gain-cancels}
+\end{equation}
+so $G(t)$ is estimated from realized costs alone with no oracle approximation.
 
-The widening gap is most pronounced in the Creeping Crisis scenario, where admission control stays active for most of the 36-hour drift window. In the Flash Flood scenario the gap opens rapidly after the 2.1h detection and persists through recovery. In the Baseline scenario both trajectories coincide exactly, since the detector never fires. The 48-hour horizon limits our ability to distinguish between logarithmic overhead and asymptotic linear growth. Following Theorem~2, we estimate the slope ratio $\hat{\rho}$ per scenario from the post-detection regret trajectories rather than fitting growth exponents: 1.00 (baseline), 0.88 (flash flood), 0.61 (creeping crisis), 0.98 (acuity flip).
+Theorem~2(a) predicts $G(t) \approx (1-\rho)\,C\,(t-\tau^*)^+$: a constant per-hour margin that persists while the shift is active. Table~\ref{tab:longhorizon} confirms this, and shows the margin is regime-dependent rather than universal.
+
+\begin{table}[!htbp]
+\centering
+\caption{Adaptive gain $G(t)$ by segment, $T=168$ (mean over 20 replications). The per-hour margin is large while the shift is active and collapses to $\approx0$ after the ED returns to baseline.}
+\label{tab:longhorizon}
+\small
+\resizebox{\columnwidth}{!}{
+\begin{tabular}{llrr}
+\toprule
+Scenario & Segment & $G$ slope (cost/h) & $G$ at segment end \\
+\midrule
+Flash Flood   & during surge (25--40)  & 2\,092 & 31\,791 \\
+              & recovery (41--60)      & 320   & 39\,048 \\
+              & plateau (61--168)      & 13    & 40\,664 \\
+Creeping Crisis & drift onset (13--50) & 183   & 9\,569 \\
+              & mid drift (51--120)     & 1\,953 & 147\,625 \\
+              & late (121--168)         & 3\,601 & 319\,702 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+Two observations follow. First, the per-hour margin tracks \emph{shift intensity}, not time: in Flash Flood it is 2\,092 cost/h while the 3$\times$ surge is on and falls to 13 cost/h once the surge clears, so the gain plateaus rather than compounding. Second, in Creeping Crisis the margin \emph{grows} over time (183 $\to$ 3\,601 cost/h) because the drift keeps the system overloaded for longer, and the system never returns to a regime where the adaptive policy is worse. The long-horizon benefit of admission control is therefore concentrated in sustained or repeatedly-recurring overload, which is the operational case that matters for ED planning, rather than in a single transient spike.
+
+Over the full post-detection window a linear fit dominates a logarithmic one in Creeping Crisis ($R^2=0.94$ vs $0.76$), consistent with the linear-margin prediction; in Flash Flood the log fit is slightly better ($R^2=0.59$ vs $0.42$) precisely because the margin saturates once the surge ends. We emphasize that these are descriptive fits on 137--149 hourly points, not hypothesis tests of a growth exponent: with a single scenario family and autocorrelated increments they should be read as evidence consistent with Theorem~2(a), not as a measurement of an asymptotic rate.
 
 \begin{figure*}[!htbp]
 \centering
 \includegraphics[width=\textwidth]{fig_cumulative_regret.pdf}
-\caption{Cumulative regret over time (mean across 30 replications). The adaptive policy (green) consistently diverges from the robust baseline (red) after the CUSUM detects the distribution shift. The gap widens over the remaining horizon, establishing that the adaptive policy achieves strictly lower cumulative regret.}
+\caption{Cumulative regret over time at $T=48$ (mean across 30 replications, shaded $\pm95\%$ CI), one panel per scenario, with surge onset (dashed) and mean detection time (star) marked. The Baseline panel shows coincident curves, as the detector never fires there.}
 \label{fig:cumulative_regret}
+\end{figure*}
+
+\begin{figure*}[!htbp]
+\centering
+\includegraphics[width=\textwidth]{fig_long_horizon.pdf}
+\caption{Oracle-free adaptive gain $G(t)=C^{\text{robust}}(t)-C^{\text{adapt}}(t)$ at $T=168$ (mean $\pm95\%$ CI over 20 paired replications). The margin is steep while the shift is active and flattens after the ED recovers (Flash Flood), or grows with sustained overload (Creeping Crisis); Baseline stays at zero apart from rare false alarms.}
+\label{fig:long_horizon}
 \end{figure*}
 
 \subsection{Statistical Significance}

@@ -52,6 +52,12 @@ class SimulationRunner:
 
         patients = env.run(self.duration, allocation_policy=policy)
         metrics = self._compute_metrics(patients, total_time=self.duration)
+        # Detection provenance, so downstream analyses can check that cost
+        # divergence never precedes the CUSUM trigger.
+        metrics["n_diverted"] = int(getattr(policy, "n_diverted", 0))
+        triggers = getattr(policy, "trigger_times", None)
+        metrics["trigger_time"] = float(triggers[0]) if triggers else None
+        metrics["adaptive_mode"] = bool(getattr(policy, "adaptive_mode", False))
 
         oracle = HindsightOracle(B_max=self.B_max)
         V_star = oracle.compute_optimal(patients, total_time=self.duration)
