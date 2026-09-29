@@ -67,7 +67,7 @@ def compute_epoch_costs(patients, duration, epoch_hours):
     return costs
 
 
-def run_single(scenario_params, policy_type, seed):
+def run_single(scenario_params, policy_type, seed, surge_start=None):
     kwargs = dict(scenario_params)
     env = EDEnvironment(
         B_max=B_MAX,
@@ -80,19 +80,21 @@ def run_single(scenario_params, policy_type, seed):
         policy = RobustPolicy(lambda_adv=LAMBDA_BASE, B_max=B_MAX)
     else:
         policy = AdaptivePolicy(lambda_adv=LAMBDA_BASE, B_max=B_MAX, threshold=5.0)
+        # Lets detection_delay/false_alarm properties attribute triggers.
+        policy.surge_start_time = surge_start
 
     patients = env.run(duration=DURATION, allocation_policy=policy)
     return patients, policy, env
 
 
 def compute_cusum_metrics(policy, patients, duration, surge_start):
-    hourly = get_hourly_counts(patients, duration)
-    trigger_hour = None
-    for h, count in enumerate(hourly):
-        if count > 0:
-            policy.update([float(count)], current_time=float(h))
-            if policy.trigger_times and trigger_hour is None:
-                trigger_hour = float(h)
+    """Detection metrics from triggers recorded DURING the simulation.
+
+    The policy's CUSUM is fed hourly counts by EDEnvironment.run (closed
+    loop), so trigger_times below already had causal effect on admissions.
+    This function only reads them — it must NOT call policy.update().
+    """
+    trigger_hour = float(policy.trigger_times[0]) if policy.trigger_times else None
 
     detect_delay = np.nan
     false_alarm = np.nan
@@ -127,7 +129,9 @@ def main():
             seed = base_seed + rep
 
             pat_r, pol_r, env_r = run_single(scenario_params, "robust", seed)
-            pat_a, pol_a, env_a = run_single(scenario_params, "adaptive", seed)
+            pat_a, pol_a, env_a = run_single(
+                scenario_params, "adaptive", seed, surge_start=surge_start
+            )
 
             oracle = HindsightOracle(B_max=B_MAX)
             V_star = oracle.compute_optimal(pat_r, total_time=DURATION)

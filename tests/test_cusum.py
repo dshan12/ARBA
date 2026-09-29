@@ -140,15 +140,15 @@ def test_overshoot_best_is_min():
 
 def test_expected_cost_bound():
     assert worst_cost_bound(20) == 2000.0
-    assert expected_cost_bound(20) == 20 * 13.1
+    assert expected_cost_bound(20) == 20 * 13.6
     assert expected_cost_bound(20) < worst_cost_bound(20)
-    # Expected-cost regret bound is ~7.6x tighter with identical asymptotics.
+    # Expected-cost regret bound is ~7.4x tighter with identical asymptotics.
     b_worst = bound_adaptive_regret(T=48, delta_min=2.0, B_max=20,
                                     lambda_0=10.0)
     b_exp = bound_adaptive_regret(T=48, delta_min=2.0, B_max=20,
                                   lambda_0=10.0, cost="expected")
     assert b_exp < b_worst
-    assert abs(b_worst / b_exp - 100.0 / 13.1) < 0.15
+    assert abs(b_worst / b_exp - 100.0 / 13.6) < 0.15
 
 
 def test_theorem_3a_3b_split():

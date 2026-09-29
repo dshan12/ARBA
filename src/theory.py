@@ -27,12 +27,12 @@ Cost model (conservative, undergrad-friendly):
 
   Expected-cost model (tighter, same validity argument in expectation):
   The acuity mix is 10% critical / 30% urgent / 60% routine with weights
-  100/10/1, so the mean weight per occupied bed is w_bar = 13.1 and the
-  expected per-hour cost is bounded by C_bar = B_max * w_bar = 262.
+  100/10/1, so the mean weight per occupied bed is w_bar = 13.6 and the
+  expected per-hour cost is bounded by C_bar = B_max * w_bar = 272.
   Every theorem below is stated with BOTH C_max (worst case) and C_bar
   (expected case); the two differ by the constant factor
-  C_max / C_bar = 100 / 13.1 ≈ 7.6, i.e. C_bar tightens every linear
-  term ~7.6x with no change to the asymptotics.
+  C_max / C_bar = 100 / 13.6 ≈ 7.4, i.e. C_bar tightens every linear
+  term ~7.4x with no change to the asymptotics.
 """
 
 import numpy as np
@@ -44,8 +44,9 @@ from scipy import stats as _stats
 
 #: Worst-case weight of a single occupied bed (critical patient).
 W_CRIT = 100.0
-#: Mean weight per occupied bed under the 10/30/60 acuity mix (task spec).
-W_BAR = 13.1
+#: Mean weight per occupied bed under the 10/30/60 acuity mix
+#: (0.1*100 + 0.3*10 + 0.6*1 = 13.6).
+W_BAR = 13.6
 
 
 def worst_cost_bound(B_max: int) -> float:
@@ -61,8 +62,8 @@ def expected_cost_bound(B_max: int) -> float:
 def _per_hour_cost(B_max: int, cost: str = "worst") -> float:
     """Select the per-hour cost bound.
 
-    cost="worst"    -> C_max = B_max * 100 (valid pathwise, loose ~7.6x).
-    cost="expected" -> C_bar = B_max * 13.1 (valid in expectation, tighter).
+    cost="worst"    -> C_max = B_max * 100 (valid pathwise, loose ~7.4x).
+    cost="expected" -> C_bar = B_max * 13.6 (valid in expectation, tighter).
     """
     if cost == "worst":
         return worst_cost_bound(B_max)
@@ -371,7 +372,7 @@ def bound_adaptive_regret(
     M : int  max number of shifts (separate from B_max; default 1)
     h : float|None  threshold; default log(T+1) (theory) or 5.0 (paper empirical)
     cost : str  "worst" (default, C_max; preserves legacy numerics exactly)
-        or "expected" (C_bar; ~7.6x tighter, valid in expectation).
+        or "expected" (C_bar; ~7.4x tighter, valid in expectation).
     overshoot : str  "crude" (default, preserves legacy numerics),
         "tight" (Lorden Lemma 2 closed form) or "best" (min of both).
 
@@ -455,7 +456,7 @@ def bound_adaptive_regret(
 #   (ii) total regret vs the hindsight oracle V* -> linear in T, but with
 #        slope rho*C < C paid by the static robust policy.
 # We split them.  Both are stated with C = C_max ("worst") or C_bar
-# ("expected"); asymptotics are identical, constants differ by ~7.6x.
+# ("expected"); asymptotics are identical, constants differ by ~7.4x.
 
 def _rho(Gamma_eff: float, Gamma: float) -> float:
     """Improved-slope coefficient rho = Gamma_eff / Gamma.
@@ -550,9 +551,9 @@ def bound_total_vs_oracle(
                 the factor rho.
       (plus C, delay, overhead as in Theorem 3a for cross-reference).
 
-    Worked example (T=48, 10->12, h=log(49), C_bar=262, best kappa=2.19):
-      delay = (3.89+2.19)/0.1879 ~= 32.4h, overhead ~= 262*32.4 + 23 ~= 8.5k
-      (vs ~65k under C_max: same slope story, ~7.6x smaller constants).
+    Worked example (T=48, 10->12, h=log(49), C_bar=272, best kappa=2.19):
+      delay = (3.89+2.19)/0.1879 ~= 32.4h, overhead ~= 272*32.4 + 23 ~= 8.8k
+      (vs ~65k under C_max: same slope story, ~7.4x smaller constants).
     """
     g = bound_adaptive_gain(T, delta_min, B_max, lambda_0, M=M, h=h,
                             cost=cost, overshoot=overshoot,

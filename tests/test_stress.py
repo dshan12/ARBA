@@ -53,13 +53,14 @@ def test_acuity_flip_scenario():
     )
 
 
-def test_stress_test_runner_runs():
+def test_stress_test_runner_runs(tmp_path):
     result = run_stress_test(
         scenario_name=Scenario.FLASH_FLOOD.value,
         lambda_base=3.0,
         n_reps=2,
         duration=10.0,
         B_max=5,
+        output_dir=tmp_path,
     )
     assert result["scenario"] == Scenario.FLASH_FLOOD.value
     assert result["n_reps"] == 2
@@ -182,3 +183,20 @@ def test_compute_sublinear_gap_significance():
     alpha, ci_lo, ci_hi = compute_sublinear_gap(regret)
     assert alpha < 0.8
     assert ci_lo < ci_hi
+
+
+def test_closed_loop_cusum_triggers_in_sim():
+    """Regression: EDEnvironment.run must feed hourly counts to the policy
+    during the sim so CUSUM detections causally affect admissions."""
+    from src.policies import AdaptivePolicy
+
+    env = EDEnvironment(B_max=5, lambda_base=10.0, seed=7)
+    env.configure_scenario(
+        Scenario.FLASH_FLOOD.value,
+        {"surge_start": 5, "surge_mult": 4.0, "surge_duration": 20},
+    )
+    policy = AdaptivePolicy(lambda_adv=10.0, B_max=5, threshold=5.0)
+    policy.surge_start_time = 5
+    env.run(duration=30.0, allocation_policy=policy)
+    assert policy.trigger_times, "CUSUM never triggered in closed-loop surge sim"
+    assert policy.detection_delay is not None and policy.detection_delay >= 0

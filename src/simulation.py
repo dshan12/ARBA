@@ -140,6 +140,7 @@ def run_stress_test(
     scenario_params: dict | None = None,
     duration: float = 168.0,
     B_max: int = 20,
+    output_dir: Path | str | None = None,
 ) -> dict:
     if seeds is None:
         seeds = [42 + i for i in range(n_reps)]
@@ -173,7 +174,7 @@ def run_stress_test(
             "values": results[pt],
         }
 
-    results_dir = Path(__file__).resolve().parent.parent / "results"
+    results_dir = Path(output_dir) if output_dir is not None else Path(__file__).resolve().parent.parent / "results"
     os.makedirs(str(results_dir), exist_ok=True)
     csv_path = results_dir / f"stress_{scenario_name}.csv"
     with open(str(csv_path), "w", newline="") as f:

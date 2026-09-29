@@ -153,8 +153,27 @@ class EDEnvironment:
 
     def run(self, duration: float, allocation_policy=None):
         self.allocation_policy = allocation_policy
+        # Closed-loop change-detection feed: the policy's CUSUM must observe
+        # hourly arrival counts DURING the run so detections can causally
+        # affect subsequent admissions. Bins are flushed when the clock
+        # passes the hour boundary (empty hours feed 0 — negative evidence).
+        # Only complete hours are fed; the trailing partial hour is dropped.
+        bin_hour = 0
+        bin_count = 0
+
+        def _feed_policy(count: float, t: float):
+            updater = getattr(allocation_policy, "update", None)
+            if updater is None:
+                return
+            try:
+                updater([float(count)], current_time=float(t))
+            except TypeError:
+                # Policies whose update() takes no timestamp (e.g. the base
+                # AllocationPolicy.update(actual_arrivals)).
+                updater([float(count)])
 
         def admission_loop():
+            nonlocal bin_hour, bin_count
             while self.env.now < duration:
                 lam = self.lambda_t(self.env.now)
                 interarrival = self.rng.exponential(1.0 / max(lam, 0.1))
@@ -162,6 +181,14 @@ class EDEnvironment:
 
                 if self.env.now > duration:
                     break
+
+                # Flush every hour completed before this arrival.
+                now_hour = int(self.env.now)
+                while bin_hour < now_hour:
+                    _feed_policy(bin_count, bin_hour + 1)
+                    bin_hour += 1
+                    bin_count = 0
+                bin_count += 1
 
                 acuity = self.sample_acuity(t=self.env.now)
                 params = SERVICE_TIME_PARAMS[acuity]
@@ -204,4 +231,10 @@ class EDEnvironment:
 
         self.env.process(admission_loop())
         self.env.run(until=duration)
+        # Flush remaining complete hours so the detector sees the full run.
+        final_hour = int(self.env.now)
+        while bin_hour < final_hour:
+            _feed_policy(bin_count, bin_hour + 1)
+            bin_hour += 1
+            bin_count = 0
         return self.patients
