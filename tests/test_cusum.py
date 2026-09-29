@@ -56,6 +56,36 @@ def test_cusum_calibrate_threshold():
     assert cusum.threshold == h
 
 
+def test_cusum_reset_preserves_gap():
+    cusum = CUSUMModule(lambda_0=10.0, lambda_1=11.0, threshold=5.0)
+    cusum.reset(lambda_0=15.0)
+    assert cusum.S_t == 0.0
+    assert cusum.lambda_0 == 15.0
+    assert cusum.lambda_1 == 16.0
+    assert cusum.lambda_1 > cusum.lambda_0
+    assert cusum.k > 0
+
+
+def test_cusum_reset_with_delta():
+    cusum = CUSUMModule(lambda_0=10.0, lambda_1=11.0, threshold=5.0)
+    cusum.reset(lambda_0=20.0, delta=0.5)
+    assert cusum.lambda_0 == 20.0
+    assert cusum.lambda_1 == 21.0
+    assert cusum.k > 0
+
+
+def test_cusum_reset_rejects_degenerate():
+    import pytest
+
+    cusum = CUSUMModule(lambda_0=10.0, lambda_1=11.0, threshold=5.0)
+    with pytest.raises(ValueError):
+        cusum.reset(lambda_0=11.0, lambda_1=11.0)
+    with pytest.raises(ValueError):
+        cusum.reset(lambda_0=-1.0)
+    with pytest.raises(ValueError):
+        cusum.reset(lambda_0=10.0, delta=0.0)
+
+
 # --- Theory tightening (Task 2): overshoot, C_bar, Theorems 3a/3b ---
 
 def test_overshoot_tight_closed_form():

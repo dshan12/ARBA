@@ -16,12 +16,35 @@ class HindsightOracle:
         patients: list[Patient],
         total_time: float,
     ) -> float:
+        """Return V*, the hindsight-optimal weighted-wait cost.
+
+        Both ingredients below are costs of *feasible* schedules, hence each
+        is an upper bound on the true optimum; we return the tighter of the
+        two:
+
+        * ``_solve_milp`` -- exact optimum over start times on the
+          ``time_resolution`` grid (tighter, but only tractable for small
+          instances; raises ``RuntimeError`` when too large).
+        * ``_greedy_heuristic`` -- continuous-time priority schedule
+          (always tractable; also covers fractional arrivals that the grid
+          rounds up, e.g. a lone critical arriving at t=0.5 has greedy cost
+          0 but grid-MILP cost ``w * 0.5``).
+
+        Regret ``C_pi - V*`` is therefore measured against an achievable
+        cost: V* never exceeds the cost of a schedule that could actually
+        have been run.
+        """
         if not patients:
             return 0.0
         if total_time <= 0:
             return 0.0
 
-        return self._greedy_heuristic(patients, total_time)
+        greedy = self._greedy_heuristic(patients, total_time)
+        try:
+            milp = self._solve_milp(patients, total_time)
+        except RuntimeError:
+            return max(0.0, float(greedy))
+        return max(0.0, float(min(milp, greedy)))
 
     def _greedy_heuristic(
         self,

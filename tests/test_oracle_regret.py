@@ -115,3 +115,50 @@ def test_milp_fallback_on_too_many_variables():
     ]
     V_star = oracle.compute_optimal(patients, total_time=100.0)
     assert V_star >= 0.0
+
+
+def test_milp_tighter_than_greedy():
+    # Both beds free: optimal serves urgent@0/bed2 and crit@1/bed2 for cost
+    # 0; the acuity-first greedy delays the urgent patient (cost 20).
+    oracle = HindsightOracle(B_max=2)
+    patients = [
+        _make_patient(0, Acuity.CRITICAL, 0.0, 2.0),
+        _make_patient(1, Acuity.URGENT, 0.0, 1.0),
+        _make_patient(2, Acuity.CRITICAL, 1.0, 1.0),
+    ]
+    V_star = oracle.compute_optimal(patients, total_time=5.0)
+    greedy_cost = oracle._greedy_heuristic(patients, 5.0)
+    assert greedy_cost == 20.0
+    assert V_star == 0.0
+    assert V_star <= greedy_cost
+
+
+def test_oracle_takes_min_with_greedy_for_fractional_arrival():
+    # Lone critical arriving at t=0.5 is served immediately (greedy cost 0),
+    # while the integer grid MILP rounds its start up to t=1 (cost w*0.5).
+    oracle = HindsightOracle(B_max=1)
+    patients = [_make_patient(0, Acuity.CRITICAL, 0.5, 1.0)]
+    V_star = oracle.compute_optimal(patients, total_time=5.0)
+    assert V_star == 0.0
+    assert oracle._solve_milp(patients, 5.0) == 50.0
+
+
+def test_regret_nonnegative_end_to_end():
+    from src.simulation import SimulationRunner
+
+    for seed in (42, 43, 1):
+        for policy_type in ("robust", "adaptive"):
+            runner = SimulationRunner(B_max=5, duration=48.0, seed=seed)
+            m = runner.run_scenario(
+                lambda_base=8.0,
+                surge_start=20,
+                surge_mult=2.0,
+                surge_duration=8,
+                policy_type=policy_type,
+            )
+            assert m["V_star"] >= 0.0
+            assert m["regret"] >= -1e-6, (
+                f"negative regret for {policy_type} seed {seed}: "
+                f"cost={m['total_cost']} V*={m['V_star']}"
+            )
+            assert m["regret"] == m["total_cost"] - m["V_star"]
