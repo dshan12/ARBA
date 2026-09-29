@@ -19,6 +19,7 @@ dependencies = [
     "matplotlib>=3.7",
     "streamlit>=1.28",
     "plotly>=5.15",
+    "rdata>=0.15",
 ]
 
 [tool.setuptools.packages.find]

@@ -19,6 +19,9 @@ build/
 # Results
 results/*.csv
 
+# Raw upstream archives (re-downloadable; the parsed CSV cache is tracked)
+data/uihc/*.tar.gz
+
 # Environment
 .env
 *.local

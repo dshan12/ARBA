@@ -6,3 +6,6 @@ cvxpy>=1.4
 matplotlib>=3.7
 streamlit>=1.28
 plotly>=5.15
+# Parses the UIHC hourly ED arrivals (.RData from CRAN fastTS). Only needed the
+# first time data/uihc/ is populated; re-runs read the cached CSV.
+rdata>=0.15

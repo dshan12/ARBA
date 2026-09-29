@@ -327,5 +327,219 @@ def main():
     print(f"Wrote LaTeX table to {tex_path}")
 
 
+# ---------------------------------------------------------------------------
+# Empirical surge scenario (ADDITIONAL -- does not touch the 4 scenarios above)
+# ---------------------------------------------------------------------------
+# The `flash_flood` scenario uses an INVENTED surge: 3.0x the base arrival rate
+# for 12h. The UIHC real-data study (src/uihc_loader.py) shows that the largest
+# sustained excursion of the 24h mean above its trailing 14-day baseline across
+# 41,640 hours (2013-07..2018-03) is a ratio of 1.36, lasting 26 hours -- the
+# post-Christmas 2016 weekend. So the synthetic 3.0x is ~2.2x more severe than
+# anything this hospital actually experienced.
+#
+# `empirical_surge` re-runs the same policy comparison with the REAL magnitude
+# and REAL duration substituted in, holding lambda_base, amplitude, phase,
+# B_max and the epoch grid at their existing values so the only difference from
+# the matched `baseline` row is the surge itself. Its output goes to a separate
+# file (results/stress_empirical_surge.csv); results/multi_rep_summary.csv and
+# the other three scenarios are untouched.
+
+EMPIRICAL_SURGE_DURATION = 72.0  # > surge_start + 26 so the recovery is observed
+EMPIRICAL_SURGE_START = 24
+EMPIRICAL_SCENARIO_NAME = "empirical_surge"
+
+
+def get_empirical_surge(
+    ratio_threshold: float = 1.15,
+    min_duration_hours: int = 1,
+    event: int = 0,
+    cache_dir: str | None = None,
+):
+    """Return the real UIHC surge event to replay, plus its provenance.
+
+    Args:
+        ratio_threshold: Sustained-surge criterion (default 1.15).
+        min_duration_hours: Ignore shorter windows (default 1 = keep all).
+        event: Rank of the window to use, 0 = highest peak ratio. The event
+            is selected by *peak ratio*; ties would be broken by duration.
+        cache_dir: UIHC CSV cache location (defaults to src.uihc_loader's).
+
+    Returns:
+        ``(params_dict, provenance_dict)`` where params_dict has the
+        ``surge_start`` / ``surge_mult`` / ``surge_duration`` keys that
+        ``EDEnvironment`` expects.
+    """
+    from src.uihc_loader import extract_surge_windows, load_uihc_arrivals
+
+    df = load_uihc_arrivals() if cache_dir is None else load_uihc_arrivals(cache_dir)
+    windows = extract_surge_windows(
+        df, ratio_threshold=ratio_threshold, min_duration_hours=min_duration_hours
+    )
+    if windows.empty:
+        raise RuntimeError(
+            f"No UIHC surge window exceeded ratio {ratio_threshold} "
+            f"with min_duration_hours={min_duration_hours}"
+        )
+    row = windows.iloc[event]
+    params = {
+        "surge_start": EMPIRICAL_SURGE_START,
+        "surge_mult": float(row["peak_ratio"]),
+        "surge_duration": int(row["duration_hours"]),
+    }
+    provenance = {
+        "uihc_event_start": str(row["start"]),
+        "uihc_event_end": str(row["end"]),
+        "uihc_event_peak_ratio": float(row["peak_ratio"]),
+        "uihc_event_mean_ratio": float(row["mean_ratio"]),
+        "uihc_event_weekday": str(row["weekday"]),
+        "uihc_event_baseline_rate": float(row["baseline_rate"]),
+        "uihc_event_arrivals_total": int(row["arrivals_total"]),
+        "uihc_event_arrivals_excess": float(row["arrivals_excess"]),
+        "uihc_ratio_threshold": ratio_threshold,
+        "uihc_n_windows": int(len(windows)),
+        "uihc_synthetic_comparison": (
+            f"flash_flood is {SCENARIOS['flash_flood']['surge_mult']}x for "
+            f"{SCENARIOS['flash_flood']['surge_duration']}h = "
+            f"{SCENARIOS['flash_flood']['surge_mult'] / float(row['peak_ratio']):.2f}x "
+            "the real peak ratio"
+        ),
+    }
+    return params, provenance
+
+
+def run_empirical_surge(
+    n_reps: int = N_REPS,
+    duration: float = EMPIRICAL_SURGE_DURATION,
+    seed_base: int = 1000,
+    ratio_threshold: float = 1.15,
+    min_duration_hours: int = 1,
+    event: int = 0,
+    out_path: Path | None = None,
+):
+    """Replay the worst REAL UIHC surge against a matched no-surge baseline.
+
+    Writes ``results/stress_empirical_surge.csv`` (per-rep rows in the same
+    schema as ``multi_rep_summary.csv``) plus a manifest, and returns the
+    summary DataFrame. Does not touch any existing result file.
+    """
+    surge_params, provenance = get_empirical_surge(
+        ratio_threshold=ratio_threshold,
+        min_duration_hours=min_duration_hours,
+        event=event,
+    )
+    scenarios = {
+        "baseline": {"surge_start": None, "surge_mult": 1.0, "surge_duration": 0},
+        EMPIRICAL_SCENARIO_NAME: dict(surge_params),
+    }
+
+    n_epochs = int(np.ceil(duration / EPOCH_HOURS))
+    summary_rows = []
+    epoch_rows = []
+
+    print(f"  Empirical surge (UIHC): {surge_params} over {duration}h")
+    for scenario_name, scenario_params in scenarios.items():
+        surge_start = scenario_params.get("surge_start")
+        for rep in range(n_reps):
+            seed = seed_base + rep
+
+            pat_r, _, _ = run_single(scenario_params, "robust", seed)
+            pat_a, pol_a, _ = run_single(
+                scenario_params, "adaptive", seed, surge_start=surge_start
+            )
+
+            oracle = HindsightOracle(B_max=B_MAX)
+            V_star = oracle.compute_optimal(pat_r, total_time=duration)
+
+            epoch_r = compute_epoch_costs(pat_r, duration, EPOCH_HOURS)
+            epoch_a = compute_epoch_costs(pat_a, duration, EPOCH_HOURS)
+            cost_r, cost_a = float(np.sum(epoch_r)), float(np.sum(epoch_a))
+            delay_a, false_alarm_a, _ = compute_cusum_metrics(
+                pol_a, pat_a, duration, surge_start
+            )
+
+            for pol, cost, pat, delay, fa in (
+                ("robust", cost_r, pat_r, np.nan, np.nan),
+                ("adaptive", cost_a, pat_a, delay_a, false_alarm_a),
+            ):
+                summary_rows.append({
+                    "scenario": scenario_name,
+                    "policy": pol,
+                    "rep": rep,
+                    "total_cost": round(cost, 2),
+                    "V_star": round(V_star, 2),
+                    "regret": round(cost - V_star, 2) if V_star != 0 else round(cost, 2),
+                    "detect_delay": round(delay, 2) if not np.isnan(delay) else np.nan,
+                    "false_alarm": round(fa, 2) if not np.isnan(fa) else np.nan,
+                    "n_patients": len(pat),
+                })
+
+            for e in range(n_epochs):
+                for pol, epoch_cost in (("robust", epoch_r), ("adaptive", epoch_a)):
+                    cum = float(np.sum(epoch_cost[: e + 1]))
+                    epoch_rows.append({
+                        "scenario": scenario_name,
+                        "policy": pol,
+                        "rep": rep,
+                        "epoch": e,
+                        "epoch_cost": round(float(epoch_cost[e]), 2),
+                        "cumulative_regret": (
+                            round(cum - V_star, 2) if V_star != 0 else round(cum, 2)
+                        ),
+                    })
+
+    df_summary = pd.DataFrame(summary_rows)
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = Path(out_path) if out_path else RESULTS_DIR / "stress_empirical_surge.csv"
+    df_summary.to_csv(out_path, index=False)
+
+    write_manifest(
+        out_path,
+        params={
+            "duration": duration,
+            "epoch_hours": EPOCH_HOURS,
+            "B_max": B_MAX,
+            "n_reps": n_reps,
+            "lambda_base": LAMBDA_BASE,
+            "seed_base": seed_base,
+            "surge_start": EMPIRICAL_SURGE_START,
+            "surge_mult": surge_params["surge_mult"],
+            "surge_duration": surge_params["surge_duration"],
+            "scenarios": {k: str(v) for k, v in scenarios.items()},
+            **provenance,
+        },
+        seeds=[seed_base + rep for rep in range(n_reps)],
+        extra={
+            "note": (
+                "Additional experiment: replays a REAL UIHC sustained surge. The "
+                "4 scenarios in SCENARIOS and results/multi_rep_summary.csv are "
+                "unchanged by this script."
+            )
+        },
+    )
+    print(f"Wrote {out_path} ({len(df_summary)} rows)")
+    return df_summary
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+
+    argv = sys.argv[1:]
+    if "--empirical-surge" in argv:
+        rest = [a for a in argv if a != "--empirical-surge"]
+        reps = int(rest[rest.index("--reps") + 1]) if "--reps" in rest else N_REPS
+        dur = (
+            float(rest[rest.index("--duration") + 1])
+            if "--duration" in rest
+            else EMPIRICAL_SURGE_DURATION
+        )
+        df = run_empirical_surge(n_reps=reps, duration=dur)
+        print()
+        print(df.groupby(["scenario", "policy"]).agg({
+            "total_cost": ["mean", "std"],
+            "regret": ["mean", "std"],
+            "detect_delay": "mean",
+            "false_alarm": "mean",
+        }).round(2))
+    else:
+        main()
+

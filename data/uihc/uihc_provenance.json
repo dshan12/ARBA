@@ -1,0 +1,14 @@
+{
+  "source": "UIHC ED arrivals (University of Iowa Hospitals & Clinics), 2013-07-01..2018-03-31, hourly, via CRAN fastTS 1.0.3",
+  "url": "https://cran.r-project.org/src/contrib/fastTS_1.0.3.tar.gz",
+  "package": "fastTS 1.0.3",
+  "r_object": "uihc_ed_arrivals",
+  "licence": "GPL-3 (fastTS CRAN package); counts collected by UIHC",
+  "n_hours": 41640,
+  "date_min": "2013-07-01 00:00:00",
+  "date_max": "2018-03-31 23:00:00",
+  "total_arrivals": 275971,
+  "mean_hourly": 6.6275,
+  "max_hourly": 24,
+  "cache_csv": "uihc_hourly.csv"
+}
