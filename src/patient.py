@@ -32,6 +32,18 @@ class Patient:
     # the default 4.0 equals a routine patient waiting 4h (w_rout=1).
     diverted: bool = False
     divert_cost: float = 0.0
+    # Shadow-mode counterfactual: True when the run was executed with
+    # EDEnvironment(shadow_diversion=True) and this diverted patient was
+    # replayed into the ED queue to have its counterfactual wait measured.
+    # A shadow patient is served with zero resource consumption
+    # (service_start == service_end, B_occ untouched), so the policy's
+    # dynamics are bit-identical to a non-shadow run. Its `wait_time` is
+    # then the time until the ED next had unclaimed capacity — a documented
+    # lower bound on the counterfactual ED wait, since the true patient
+    # would additionally queue behind every real patient already waiting.
+    # Patients still in the shadow queue at the horizon have a censored
+    # counterfactual wait equal to the horizon.
+    shadow_queue: bool = False
 
     @property
     def wait_time(self) -> float:

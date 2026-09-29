@@ -24,10 +24,25 @@ class EDEnvironment:
         seed: int = 42,
         amplitude: float = 0.3,
         phase: float = np.pi / 2,
+        shadow_diversion: bool = False,
     ):
         self.env = simpy.Environment()
         self.B_max = B_max
         self.lambda_base = lambda_base
+        # Shadow diversion (counterfactual pricing of admission control).
+        # OFF by default: behaviour is bit-identical to earlier runs, so
+        # every published result remains valid. When ON, a patient that the
+        # policy diverts is *also* replayed into the ED queue as a
+        # non-consuming ghost (Patient.shadow_queue = True) so that the
+        # wait it would have faced in the ED can be priced. The ghost is
+        # admitted only into genuinely idle capacity (free bed AND no real
+        # patient queued), with a zero-length service that never touches
+        # B_occ or the policy queues — so the policy's observed state
+        # (B_occ, q_crit, q_urg, q_rout) is identical to a non-shadow run.
+        # See _drain_shadow.
+        self.shadow_diversion = bool(shadow_diversion)
+        self.shadow_queue: list[Patient] = []
+        self.n_shadow_served: int = 0
         # Diurnal shape: set from calibration (e.g. MIMIC) or left at the
         # NHAMCS default. Previously hardcoded in lambda_t(), which silently
         # ignored calibrated values.
@@ -122,6 +137,43 @@ class EDEnvironment:
                 return self.queues[acuity].pop(0)
         return None
 
+    def _drain_shadow(self):
+        """Serve queued shadow patients into genuinely idle capacity.
+
+        A *shadow patient* is a diverted arrival that the run replays into
+        the ED queue so that its counterfactual wait can be priced (see
+        :attr:`shadow_diversion`). Two invariants make this non-invasive:
+
+        1. **No capacity is consumed.** ``service_start == service_end`` and
+           ``B_occ`` is never incremented, so no real patient can ever be
+           displaced by a shadow patient.
+        2. **Only surplus capacity is used.** A shadow patient is served
+           only when a bed is free *and* every real acuity queue is empty,
+           i.e. when the ED would otherwise have let the bed idle. Its
+           ``wait_time`` is therefore the first instant at which the ED had
+           unclaimed capacity after the patient arrived.
+
+        That instant is a documented *lower bound* on the counterfactual ED
+        wait: the real diverted patient would additionally have queued
+        behind every real patient already waiting (strict priority,
+        CRITICAL > URGENT > ROUTINE, FIFO within acuity), and under the
+        saturation that triggers diversion it would typically still be
+        waiting at the horizon. Shadow patients left in the queue at the
+        horizon are censored there (see ``src.equity``).
+        """
+        if not self.shadow_diversion or not self.shadow_queue:
+            return
+        while self.shadow_queue and self.B_occ < self.B_max:
+            if any(
+                self.queues[ac]
+                for ac in (Acuity.CRITICAL, Acuity.URGENT, Acuity.ROUTINE)
+            ):
+                return
+            p = self.shadow_queue.pop(0)
+            p.service_start = self.env.now
+            p.service_end = self.env.now
+            self.n_shadow_served += 1
+
     def _try_admit_from_queues(self):
         while self.B_occ < self.B_max:
             if self.allocation_policy is not None:
@@ -150,6 +202,10 @@ class EDEnvironment:
                 if patient is None:
                     break
                 self._start_treatment(patient)
+
+        # Shadow patients compete for nothing, so this cannot change any
+        # real admission made above or below it.
+        self._drain_shadow()
 
     def _treatment_process(self, patient: Patient):
         service = patient.service_time
@@ -189,6 +245,12 @@ class EDEnvironment:
                 if self.env.now > duration:
                     break
 
+                # Idle capacity check (shadow mode only, no-op otherwise):
+                # if the ED is unoccupied and nobody real is waiting, the
+                # counterfactual replay of any earlier diverted arrival is
+                # resolved before the new arrival competes for the bed.
+                self._drain_shadow()
+
                 # Flush every hour completed before this arrival.
                 now_hour = int(self.env.now)
                 while bin_hour < now_hour:
@@ -222,6 +284,13 @@ class EDEnvironment:
                     )
                     if hasattr(allocation_policy, "n_diverted"):
                         allocation_policy.n_diverted += 1
+                    if self.shadow_diversion:
+                        # Counterfactual replay. The patient rejoins the ED
+                        # queue as a zero-footprint ghost so its wait can be
+                        # priced; the policy above already counted it as
+                        # demand for the CUSUM bin and will not act on it.
+                        patient.shadow_queue = True
+                        self.shadow_queue.append(patient)
                     continue
 
                 if allocation_policy is not None:

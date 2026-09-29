@@ -28,6 +28,7 @@ class SimulationRunner:
         scenario_params: dict | None = None,
         policy_kwargs: dict | None = None,
         return_patients: bool = False,
+        shadow_diversion: bool = False,
     ):
         env = EDEnvironment(
             B_max=self.B_max,
@@ -36,6 +37,7 @@ class SimulationRunner:
             surge_mult=surge_mult,
             surge_duration=surge_duration,
             seed=self.seed,
+            shadow_diversion=shadow_diversion,
         )
 
         if scenario is not None:
@@ -58,7 +60,20 @@ class SimulationRunner:
         triggers = getattr(policy, "trigger_times", None)
         metrics["trigger_time"] = float(triggers[0]) if triggers else None
         metrics["adaptive_mode"] = bool(getattr(policy, "adaptive_mode", False))
+        # Shadow-mode provenance. Diverted patients keep `diverted=True`, so
+        # the cost accounting above (and therefore every published number)
+        # is unchanged by shadow mode; these fields only expose how many
+        # counterfactual replays were resolved vs censored at the horizon.
+        metrics["shadow_diversion"] = bool(shadow_diversion)
+        metrics["n_shadow_queued"] = int(len(env.shadow_queue))
+        metrics["n_shadow_served"] = int(env.n_shadow_served)
 
+        # Shadow mode must not change V*. The oracle optimizes over the
+        # realized arrival set, and shadow replays are the *same* patients
+        # that were diverted (they are additionally flagged and queued in a
+        # non-consuming ghost queue). Excluding them here would shrink the
+        # oracle's patient set relative to a non-shadow run and move V*,
+        # breaking the invariant that shadow mode is cost-neutral.
         oracle = HindsightOracle(B_max=self.B_max)
         V_star = oracle.compute_optimal(patients, total_time=self.duration)
         realized_cost = metrics["total_cost"]
@@ -71,6 +86,18 @@ class SimulationRunner:
         return metrics
 
     def _compute_metrics(self, patients, total_time: float = 0.0):
+        """Oracle-free realized cost and wait statistics.
+
+        Shadow-mode replays (``Patient.shadow_queue``) are charged exactly
+        like any other diverted patient — ``diverted`` is checked first, so
+        a shadow patient contributes ``divert_cost`` and nothing else. This
+        is what makes shadow mode byte-identical to a non-shadow run: the
+        counterfactual replay is an *instrument*, not a cost.
+
+        Cost convention (unchanged): served patients pay ``w_i * wait``,
+        never-served patients pay ``w_i * duration`` (right-censored at the
+        horizon), diverted patients pay the flat ``divert_cost``.
+        """
         if not patients:
             return {"avg_wait": 0, "max_wait": 0, "total_cost": 0}
 
