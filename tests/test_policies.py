@@ -98,3 +98,37 @@ def test_adaptive_reset_keeps_valid_cusum():
     assert policy.adaptive_mode
     assert policy.cusum.lambda_1 > policy.cusum.lambda_0
     assert policy.cusum.k > 0
+
+
+def test_should_divert_only_routine_when_adaptive():
+    from src.patient import Acuity
+    from src.policies import AdaptivePolicy, RobustPolicy
+
+    assert RobustPolicy(lambda_adv=10.0, B_max=20).should_divert(Acuity.ROUTINE) is False
+    pol = AdaptivePolicy(lambda_adv=10.0, B_max=20)
+    assert pol.should_divert(Acuity.ROUTINE) is False  # pre-trigger
+    assert pol.should_divert(Acuity.CRITICAL) is False
+    pol.adaptive_mode = True
+    assert pol.should_divert(Acuity.ROUTINE) is True
+    assert pol.should_divert(Acuity.CRITICAL) is False
+    assert pol.should_divert(Acuity.URGENT) is False
+
+
+def test_env_diverts_routine_in_closed_loop_surge():
+    from src.environment import EDEnvironment
+    from src.policies import AdaptivePolicy
+
+    env = EDEnvironment(B_max=20, lambda_base=10.0, seed=1000)
+    env.configure_scenario(
+        "flash_flood", {"surge_start": 24, "surge_mult": 3.0, "surge_duration": 12}
+    )
+    pol = AdaptivePolicy(lambda_adv=10.0, B_max=20, threshold=5.0)
+    env.run(duration=48.0, allocation_policy=pol)
+    assert pol.trigger_times, "CUSUM must fire in surge sim"
+    diverted = [p for p in env.patients if p.diverted]
+    assert len(diverted) > 0, "adaptive must divert routine arrivals post-trigger"
+    from src.patient import Acuity
+    assert all(p.acuity == Acuity.ROUTINE for p in diverted)
+    assert all(p.divert_cost == 4.0 for p in diverted)
+    # Diverted patients never queued and never got beds.
+    assert all(p.service_start is None for p in diverted)

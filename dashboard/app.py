@@ -64,13 +64,18 @@ def compute_cumulative_regret(patients, oracle_cost):
     cumulative = []
     running = 0.0
     for p in patients:
-        cost = ACUITY_WEIGHTS[p.acuity] * p.wait_time
-        running += cost
+        if getattr(p, "diverted", False):
+            running += float(getattr(p, "divert_cost", 4.0))
+        else:
+            cost = ACUITY_WEIGHTS[p.acuity] * p.wait_time
+            running += cost
         cumulative.append(running - oracle_cost)
     return running - oracle_cost, cumulative
 
 
 def safe_cost(p, total_time):
+    if getattr(p, "diverted", False):
+        return float(getattr(p, "divert_cost", 4.0))
     if p.service_start is not None:
         return ACUITY_WEIGHTS[p.acuity] * p.wait_time
     return ACUITY_WEIGHTS[p.acuity] * total_time

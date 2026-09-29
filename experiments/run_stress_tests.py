@@ -62,6 +62,9 @@ def compute_epoch_costs(patients, duration, epoch_hours):
     for p in patients:
         epoch = int(p.arrival_time // epoch_hours)
         if epoch < n_epochs:
+            if getattr(p, "diverted", False):
+                costs[epoch] += float(getattr(p, "divert_cost", 4.0))
+                continue
             w = duration if p.service_start is None else p.wait_time
             costs[epoch] += ACUITY_WEIGHTS[p.acuity] * w
     return costs

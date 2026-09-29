@@ -13,6 +13,13 @@ class AllocationPolicy(ABC):
     def update(self, actual_arrivals: list[float]):
         pass
 
+    def should_divert(self, acuity) -> bool:
+        """Admission-control hook: True diverts this arrival to alternate care.
+
+        Default never diverts. Called once per arrival, before queueing.
+        """
+        return False
+
 
 class RobustPolicy(AllocationPolicy):
     def __init__(self, lambda_adv: float, B_max: int, gamma: float = 0.2):
@@ -103,6 +110,16 @@ class AdaptivePolicy(AllocationPolicy):
         diurnal_phase: float = np.pi / 2,
         weighted_cusum: bool = False,
         weight_baseline: float = 13.6,
+        # Admission control (the adaptive lever that binds under saturation):
+        # while adaptive_mode is active, routine arrivals are diverted to
+        # alternate care at fixed cost divert_cost instead of queueing for
+        # hours behind a saturated ED. Shedding 60%-of-arrivals routine load
+        # is what frees beds for critical/urgent patients; the reservation
+        # fraction alone cannot do this (critical queues always cover freed
+        # beds in overload, so reservation never binds).
+        divert_routine: bool = True,
+        divert_urgent: bool = False,
+        divert_cost: float = 4.0,
     ):
         self.lambda_base = lambda_adv
         self.lambda_current = lambda_adv
@@ -128,6 +145,10 @@ class AdaptivePolicy(AllocationPolicy):
         self.diurnal_phase = diurnal_phase
         self.weighted_cusum = weighted_cusum
         self.weight_baseline = weight_baseline
+        self.divert_routine = divert_routine
+        self.divert_urgent = divert_urgent
+        self.divert_cost = divert_cost
+        self.n_diverted = 0
 
         self.cusum = CUSUMModule(
             lambda_0=lambda_adv,
@@ -177,6 +198,16 @@ class AdaptivePolicy(AllocationPolicy):
             "admit_urgent": int(admit_urg),
             "admit_routine": int(admit_rout),
         }
+
+    def should_divert(self, acuity) -> bool:
+        # Imported lazily to avoid a hard dependency at module import.
+        from src.patient import Acuity
+
+        if not self.adaptive_mode:
+            return False
+        if acuity == Acuity.ROUTINE and self.divert_routine:
+            return True
+        return bool(acuity == Acuity.URGENT and self.divert_urgent)
 
     def seasonal_factor(self, t: float) -> float:
         return max(

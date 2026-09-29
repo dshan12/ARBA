@@ -205,6 +205,18 @@ class EDEnvironment:
                 self.patients.append(patient)
                 self.arrival_log.append((self.env.now, lam))
 
+                # Admission control: a diverted arrival never queues (but it
+                # already counted toward the CUSUM bin above as demand).
+                diverter = getattr(allocation_policy, "should_divert", None)
+                if diverter is not None and diverter(patient.acuity):
+                    patient.diverted = True
+                    patient.divert_cost = float(
+                        getattr(allocation_policy, "divert_cost", 4.0)
+                    )
+                    if hasattr(allocation_policy, "n_diverted"):
+                        allocation_policy.n_diverted += 1
+                    continue
+
                 if allocation_policy is not None:
                     self.queues[patient.acuity].append(patient)
                     state = {

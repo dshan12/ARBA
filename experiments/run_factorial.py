@@ -116,6 +116,9 @@ def run_config(lambda_base, surge_mult, scenario_key, H, B_max, rep, seed,
 def _total_weighted_wait(patients, total_time: float):
     total = 0.0
     for p in patients:
+        if getattr(p, "diverted", False):
+            total += float(getattr(p, "divert_cost", 4.0))
+            continue
         w = total_time if p.service_start is None else p.wait_time
         total += ACUITY_WEIGHTS[p.acuity] * w
     return total

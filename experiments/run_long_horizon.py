@@ -55,6 +55,9 @@ def hourly_cumulative_regret(patients, V_star: float, duration: float) -> np.nda
         h = int(p.arrival_time)
         if h >= n_hours:
             continue
+        if getattr(p, "diverted", False):
+            hourly_cost[h] += float(getattr(p, "divert_cost", 4.0))
+            continue
         w = duration if p.service_start is None else p.wait_time
         hourly_cost[h] += ACUITY_WEIGHTS[p.acuity] * w
     cum_cost = np.cumsum(hourly_cost)

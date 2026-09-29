@@ -71,12 +71,17 @@ class SimulationRunner:
         total_cost = 0.0
         waits_list = []
         for p in patients:
-            if p.service_start is not None:
+            if getattr(p, "diverted", False):
+                total_cost += float(getattr(p, "divert_cost", 4.0))
+                waits_list.append(0.0)
+            elif p.service_start is not None:
                 w = p.wait_time
+                waits_list.append(w)
+                total_cost += ACUITY_WEIGHTS[p.acuity] * w
             else:
                 w = total_time
-            waits_list.append(w)
-            total_cost += ACUITY_WEIGHTS[p.acuity] * w
+                waits_list.append(w)
+                total_cost += ACUITY_WEIGHTS[p.acuity] * w
 
         waits = np.array(waits_list)
         return {

@@ -20,6 +20,7 @@ def test_policy_invoked():
         "admit_urgent": 0,
         "admit_routine": 0,
     }
+    mock_policy.should_divert.return_value = False
     env = EDEnvironment(B_max=5, lambda_base=10.0, seed=42)
     patients = env.run(duration=5.0, allocation_policy=mock_policy)
     assert len(patients) > 0

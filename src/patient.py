@@ -26,6 +26,12 @@ class Patient:
     service_time: float
     service_start: Optional[float] = None
     service_end: Optional[float] = None
+    # Admission-control fields: a diverted patient is sent to an alternate
+    # care pathway (e.g. fast-track clinic) at arrival and never queues for
+    # an ED bed. divert_cost is charged in full cost units (weight x hours);
+    # the default 4.0 equals a routine patient waiting 4h (w_rout=1).
+    diverted: bool = False
+    divert_cost: float = 0.0
 
     @property
     def wait_time(self) -> float:
