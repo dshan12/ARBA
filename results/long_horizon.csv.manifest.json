@@ -1,0 +1,47 @@
+{
+  "output": "long_horizon.csv",
+  "git_hash": "c54fc5b2921658360707263f73b8138f17f1244a",
+  "timestamp_utc": "2026-09-29T01:16:44.111747+00:00",
+  "params": {
+    "duration": 168.0,
+    "n_reps": 15,
+    "lambda_base": 10.0,
+    "B_max": 20,
+    "scenarios": [
+      "baseline",
+      "flash_flood"
+    ],
+    "scenario_configs": {
+      "baseline": {
+        "scenario": null,
+        "scenario_params": null
+      },
+      "flash_flood": {
+        "scenario": "flash_flood",
+        "scenario_params": {
+          "surge_start": 24,
+          "surge_mult": 3.0,
+          "surge_duration": 12
+        }
+      }
+    },
+    "cumulative_regret_def": "cum_cost(t) - V_star*(t/T)"
+  },
+  "seeds": [
+    3000,
+    3001,
+    3002,
+    3003,
+    3004,
+    3005,
+    3006,
+    3007,
+    3008,
+    3009,
+    3010,
+    3011,
+    3012,
+    3013,
+    3014
+  ]
+}

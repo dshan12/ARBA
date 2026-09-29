@@ -26,6 +26,8 @@ class SimulationRunner:
         policy_type: str = "robust",
         scenario: str | None = None,
         scenario_params: dict | None = None,
+        policy_kwargs: dict | None = None,
+        return_patients: bool = False,
     ):
         env = EDEnvironment(
             B_max=self.B_max,
@@ -40,10 +42,13 @@ class SimulationRunner:
             env.configure_scenario(scenario, scenario_params or {})
 
         policy: AllocationPolicy
+        policy_kwargs = policy_kwargs or {}
         if policy_type == "robust":
             policy = RobustPolicy(lambda_adv=lambda_base, B_max=self.B_max)
         else:
-            policy = AdaptivePolicy(lambda_adv=lambda_base, B_max=self.B_max)
+            policy = AdaptivePolicy(
+                lambda_adv=lambda_base, B_max=self.B_max, **policy_kwargs
+            )
 
         patients = env.run(self.duration, allocation_policy=policy)
         metrics = self._compute_metrics(patients, total_time=self.duration)
@@ -55,6 +60,8 @@ class SimulationRunner:
 
         metrics["V_star"] = V_star
         metrics["regret"] = regret
+        if return_patients:
+            metrics["patients"] = patients
         return metrics
 
     def _compute_metrics(self, patients, total_time: float = 0.0):
@@ -178,6 +185,23 @@ def run_stress_test(
         for pt in ("robust", "adaptive"):
             writer.writerow([f"{pt}_mean", out[pt]["mean_regret"]])
             writer.writerow([f"{pt}_ci95", out[pt]["ci_95"]])
+
+    try:
+        from experiments.manifest import write_manifest
+        write_manifest(
+            csv_path,
+            params={
+                "scenario": scenario_name,
+                "scenario_params": scenario_params,
+                "lambda_base": lambda_base,
+                "n_reps": n_reps,
+                "duration": duration,
+                "B_max": B_max,
+            },
+            seeds=seeds,
+        )
+    except ImportError:
+        pass
 
     out["scenario"] = scenario_name
     out["n_reps"] = n_reps

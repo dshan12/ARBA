@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from experiments.manifest import write_manifest
 from src.environment import EDEnvironment
 from src.oracle import HindsightOracle
 from src.patient import ACUITY_WEIGHTS, Acuity
@@ -200,8 +201,26 @@ def main():
     df_summary = pd.DataFrame(summary_rows)
     df_epoch = pd.DataFrame(epoch_rows)
 
-    df_summary.to_csv(RESULTS_DIR / "multi_rep_summary.csv", index=False)
-    df_epoch.to_csv(RESULTS_DIR / "multi_rep_epoch_detail.csv", index=False)
+    summary_path = RESULTS_DIR / "multi_rep_summary.csv"
+    epoch_path = RESULTS_DIR / "multi_rep_epoch_detail.csv"
+    df_summary.to_csv(summary_path, index=False)
+    df_epoch.to_csv(epoch_path, index=False)
+
+    seeds = [1000 + rep for rep in range(N_REPS)]
+    for p in (summary_path, epoch_path):
+        write_manifest(
+            p,
+            params={
+                "duration": DURATION,
+                "epoch_hours": EPOCH_HOURS,
+                "B_max": B_MAX,
+                "n_reps": N_REPS,
+                "lambda_base": LAMBDA_BASE,
+                "seed_base": 1000,
+                "scenarios": {k: str(v) for k, v in SCENARIOS.items()},
+            },
+            seeds=seeds,
+        )
 
     print(f"Wrote {len(df_summary)} summary rows, {len(epoch_rows)} epoch rows")
     print(df_summary.groupby(["scenario", "policy"]).agg({

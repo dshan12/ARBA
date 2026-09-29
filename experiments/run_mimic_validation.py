@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from src.environment import EDEnvironment
+from experiments.manifest import write_manifest
 from src.mimic_calibrator import get_mimic_calibrated_params
 from src.oracle import HindsightOracle
 from src.patient import ACUITY_WEIGHTS
@@ -162,6 +163,21 @@ def main():
         writer.writerow(["improvement_pct", pct])
 
     print(f"\nResults saved to {csv_path}")
+    write_manifest(
+        csv_path,
+        params={
+            "synthetic": args.synthetic,
+            "reps": args.reps,
+            "duration": args.duration,
+            "B_max": B_MAX,
+            "seed_base": 42,
+            "source": params["source"],
+            "lambda_base": lambda_base,
+            "amplitude": amplitude,
+            "phase": phase,
+        },
+        seeds=[42 + rep for rep in range(args.reps)],
+    )
 
 
 if __name__ == "__main__":

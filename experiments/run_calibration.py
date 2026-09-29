@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from src.cusum import CUSUMModule
+from experiments.manifest import write_manifest
 
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "results"
 
@@ -73,10 +74,25 @@ def main():
         print(f"  H={H:.1f} done ({i+1}/{N_H})")
 
     df = pd.DataFrame(rows)
-    df.to_csv(RESULTS_DIR / "calibration_full.csv", index=False)
+    full_path = RESULTS_DIR / "calibration_full.csv"
+    df.to_csv(full_path, index=False)
 
     frontier = compute_pareto_frontier(df)
-    frontier.to_csv(RESULTS_DIR / "calibration_frontier.csv", index=False)
+    frontier_path = RESULTS_DIR / "calibration_frontier.csv"
+    frontier.to_csv(frontier_path, index=False)
+    for p in (full_path, frontier_path):
+        write_manifest(
+            p,
+            params={
+                "lambda_0": LAMBDA_0,
+                "n_H": N_H, "n_l1": N_L1,
+                "H_range": [H_MIN, H_MAX],
+                "l1_range": [L1_MIN, L1_MAX],
+                "n_sim": N_SIM, "max_steps": MAX_STEPS,
+                "seed": 42,
+            },
+            seeds=[42],
+        )
 
     print(f"Wrote {len(df)} grid points to calibration_full.csv")
     print(f"Wrote {len(frontier)} Pareto-optimal points to calibration_frontier.csv")

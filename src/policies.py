@@ -33,20 +33,58 @@ class RobustPolicy(AllocationPolicy):
         q_rout = state.get("q_rout", 0)
         available = max(0, self.B_max - B_occ)
 
-        reserved = int(np.ceil(self.gamma * available))
-        non_reserved = available - reserved
-
-        admit_crit = min(q_crit, non_reserved)
-        remaining = non_reserved - admit_crit
-        admit_urg = min(q_urg, remaining)
-        remaining -= admit_urg
-        admit_rout = min(q_rout, remaining)
+        admit_crit, admit_urg, admit_rout = _reserve_admit(
+            available, self.gamma, q_crit, q_urg, q_rout
+        )
 
         return {
             "admit_critical": int(admit_crit),
             "admit_urgent": int(admit_urg),
             "admit_routine": int(admit_rout),
         }
+
+
+def _reserve_admit(
+    available: int,
+    gamma: float,
+    q_crit: int,
+    q_urg: int,
+    q_rout: int,
+) -> tuple[int, int, int]:
+    """Admit patients under a Bertsimas-Sim-style bed reservation.
+
+    ``reserved = ceil(gamma * available)`` beds are held for critical
+    patients; urgent/routine patients may only use the shared
+    ``non_reserved = available - reserved`` pool, while critical patients
+    may use the full ``available`` pool (reserved + shared). Criticals are
+    served first (strict priority); whatever shared-pool capacity they leave
+    behind is split urgent-then-routine. Beds held in reserve stay empty if
+    no critical patient needs them.
+
+    Worked example: ``available=10, gamma=0.2`` gives ``reserved=2``,
+    ``non_reserved=8``.
+      * Queues ``q_crit=1, q_urg=10, q_rout=10``: admit critical 1 (uses the
+        reserved pool, 0 shared beds consumed); urgent gets
+        ``min(10, 8)=8``; routine gets 0. Total 9 -- 1 bed stays empty in
+        reserve for future critical arrivals.
+      * Queues ``q_crit=10, q_urg=0, q_rout=0``: admit critical
+        ``min(10, 10)=10`` -- criticals are never blocked by the reserve;
+        the reserve only blocks *non-critical* admissions.
+    """
+    available = max(0, int(available))
+    reserved = int(np.ceil(gamma * available))
+    non_reserved = available - reserved
+
+    # Criticals first: full pool (reserved + shared).
+    admit_crit = min(int(q_crit), available)
+    # Shared-pool beds consumed by criticals beyond their reserved share.
+    shared_used_by_crit = max(0, admit_crit - reserved)
+    # Leftover shared budget for urgent/routine.
+    noncrit_budget = non_reserved - shared_used_by_crit
+
+    admit_urg = min(int(q_urg), max(0, noncrit_budget))
+    admit_rout = min(int(q_rout), max(0, noncrit_budget - admit_urg))
+    return admit_crit, admit_urg, admit_rout
 
 
 class AdaptivePolicy(AllocationPolicy):
@@ -60,15 +98,36 @@ class AdaptivePolicy(AllocationPolicy):
         expansion_factor: float = 1.5,
         expansion_duration: int = 4,
         gamma: float = 0.2,
+        deseasonalize: bool = False,
+        diurnal_amplitude: float = 0.3,
+        diurnal_phase: float = np.pi / 2,
+        weighted_cusum: bool = False,
+        weight_baseline: float = 13.6,
     ):
         self.lambda_base = lambda_adv
         self.lambda_current = lambda_adv
         self.B_max = B_max
         self.gamma = gamma
+        self.delta = delta
         self.fast_window = fast_window
         self.expansion_factor = expansion_factor
         self.expansion_duration = expansion_duration
         self.expansion_remaining = 0
+        # Optional CUSUM pre-processing flags (default OFF: behavior unchanged).
+        # deseasonalize: divide observed counts by the diurnal seasonal factor
+        #   1 + A*sin(2*pi*t/24 + phase) before the CUSUM update, so the
+        #   detector sees de-seasonalized counts as the theory assumes.
+        # weighted_cusum: scale arrivals by w_i/w_bar (per-observation weights
+        #   passed via update(..., arrival_weights=...)) so composition shifts
+        #   (e.g. Acuity Flip) move the CUSUM even when raw counts don't.
+        # weight_baseline (w_bar) defaults to E[w] under the base acuity mix
+        #   0.1*100 + 0.3*10 + 0.6*1 = 13.6, keeping E[weighted count] = lambda
+        #   under the null mix.
+        self.deseasonalize = deseasonalize
+        self.diurnal_amplitude = diurnal_amplitude
+        self.diurnal_phase = diurnal_phase
+        self.weighted_cusum = weighted_cusum
+        self.weight_baseline = weight_baseline
 
         self.cusum = CUSUMModule(
             lambda_0=lambda_adv,
@@ -104,16 +163,14 @@ class AdaptivePolicy(AllocationPolicy):
             surge_ratio = self.lambda_current / max(self.lambda_base, 1e-6)
             gamma_eff = min(0.5, self.gamma * surge_ratio)
         else:
-            gamma_eff = 0.0
+            # Pre-detection default matches RobustPolicy: the adaptive gain
+            # must come from post-detection expansion, not from being less
+            # conservative at baseline.
+            gamma_eff = self.gamma
 
-        reserved = int(np.ceil(gamma_eff * available))
-        non_reserved = available - reserved
-
-        admit_crit = min(q_crit, non_reserved)
-        remaining = non_reserved - admit_crit
-        admit_urg = min(q_urg, remaining)
-        remaining -= admit_urg
-        admit_rout = min(q_rout, remaining)
+        admit_crit, admit_urg, admit_rout = _reserve_admit(
+            available, gamma_eff, q_crit, q_urg, q_rout
+        )
 
         return {
             "admit_critical": int(admit_crit),
@@ -121,11 +178,31 @@ class AdaptivePolicy(AllocationPolicy):
             "admit_routine": int(admit_rout),
         }
 
-    def update(self, actual_arrivals: list[float], current_time: float = 0.0):
-        self.arrival_history.extend(actual_arrivals)
+    def seasonal_factor(self, t: float) -> float:
+        return max(
+            0.1, 1.0 + self.diurnal_amplitude * np.sin(2 * np.pi * t / 24 + self.diurnal_phase)
+        )
+
+    def update(
+        self,
+        actual_arrivals: list[float],
+        current_time: float = 0.0,
+        arrival_weights: list[float] | None = None,
+    ):
+        effective = list(actual_arrivals)
+        if self.deseasonalize:
+            factor = self.seasonal_factor(current_time)
+            effective = [x / factor for x in effective]
+        if self.weighted_cusum and arrival_weights is not None:
+            w_bar = max(self.weight_baseline, 1e-6)
+            effective = [
+                x * (w / w_bar)
+                for x, w in zip(effective, arrival_weights)
+            ]
+        self.arrival_history.extend(effective)
         self.arrival_history = self.arrival_history[-200:]
 
-        for x in actual_arrivals:
+        for x in effective:
             self.cusum.update(x)
 
         if self.cusum.is_triggered() and not self.adaptive_mode:
@@ -134,7 +211,7 @@ class AdaptivePolicy(AllocationPolicy):
             self.expansion_remaining = self.expansion_duration
             window = self.arrival_history[-self.fast_window:]
             self.lambda_current = max(0.1, float(np.mean(window)))
-            self.cusum.reset(lambda_0=self.lambda_current)
+            self.cusum.reset(lambda_0=self.lambda_current, delta=self.delta)
 
         if self.adaptive_mode:
             if self.expansion_remaining > 0:
@@ -146,6 +223,6 @@ class AdaptivePolicy(AllocationPolicy):
                     if abs(new_est - self.lambda_base) < 0.5:
                         self.adaptive_mode = False
                         self.lambda_current = self.lambda_base
-                        self.cusum.reset(lambda_0=self.lambda_base)
+                        self.cusum.reset(lambda_0=self.lambda_base, delta=self.delta)
                     else:
                         self.lambda_current = 0.7 * self.lambda_current + 0.3 * new_est
