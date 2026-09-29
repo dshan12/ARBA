@@ -70,6 +70,33 @@ def compute_epoch_costs(patients, duration, epoch_hours):
     return costs
 
 
+def compute_acuity_waits(patients, duration):
+    """Per-acuity wait stats for the equity diagnostic.
+
+    Diverted patients are EXCLUDED from the wait statistics (counted in
+    n_diverted instead); non-diverted patients never served are assigned
+    wait=duration, consistent with compute_epoch_costs.
+    """
+    stats = {}
+    for ac in Acuity:
+        waits = []
+        n_diverted = 0
+        for p in patients:
+            if p.acuity is not ac:
+                continue
+            if getattr(p, "diverted", False):
+                n_diverted += 1
+                continue
+            waits.append(duration if p.service_start is None else p.wait_time)
+        stats[ac] = {
+            "mean_wait": round(float(np.mean(waits)), 2) if waits else np.nan,
+            "max_wait": round(float(np.max(waits)), 2) if waits else np.nan,
+            "n": len(waits),
+            "n_diverted": n_diverted,
+        }
+    return stats
+
+
 def run_single(scenario_params, policy_type, seed, surge_start=None, policy_kwargs=None):
     kwargs = dict(scenario_params)
     env = EDEnvironment(
@@ -122,6 +149,7 @@ def main():
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     summary_rows = []
     epoch_rows = []
+    acuity_rows = []
 
     n_epochs = int(np.ceil(DURATION / EPOCH_HOURS))
 
@@ -181,6 +209,19 @@ def main():
                 "n_patients": len(pat_a),
             })
 
+            for pol_name, pats in (("robust", pat_r), ("adaptive", pat_a)):
+                for ac, s in compute_acuity_waits(pats, DURATION).items():
+                    acuity_rows.append({
+                        "scenario": scenario_name,
+                        "policy": pol_name,
+                        "rep": rep,
+                        "acuity": ac.value,
+                        "mean_wait": s["mean_wait"],
+                        "max_wait": s["max_wait"],
+                        "n": s["n"],
+                        "n_diverted": s["n_diverted"],
+                    })
+
             for e in range(n_epochs):
                 cum_regret_r = float(np.sum(epoch_r[: e + 1])) - V_star
                 cum_regret_a = float(np.sum(epoch_a[: e + 1])) - V_star
@@ -209,11 +250,18 @@ def main():
 
     df_summary = pd.DataFrame(summary_rows)
     df_epoch = pd.DataFrame(epoch_rows)
+    df_acuity = pd.DataFrame(
+        acuity_rows,
+        columns=["scenario", "policy", "rep", "acuity",
+                 "mean_wait", "max_wait", "n", "n_diverted"],
+    )
 
     summary_path = RESULTS_DIR / "multi_rep_summary.csv"
     epoch_path = RESULTS_DIR / "multi_rep_epoch_detail.csv"
+    acuity_path = RESULTS_DIR / "acuity_waits.csv"
     df_summary.to_csv(summary_path, index=False)
     df_epoch.to_csv(epoch_path, index=False)
+    df_acuity.to_csv(acuity_path, index=False)
 
     seeds = [1000 + rep for rep in range(N_REPS)]
     for p in (summary_path, epoch_path):
