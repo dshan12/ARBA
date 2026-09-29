@@ -567,3 +567,149 @@ def bound_total_vs_oracle(
     return {"total": float(total), "linear_tail": float(M * linear_tail),
             "pre": float(pre), "rho": float(rho), "C": float(C),
             "delay": float(g["delay"]), "overhead": float(g["overhead"])}
+
+
+# ---------------------------------------------------------------------------
+# Theorem 3c : Load-shedding gain (CUSUM-triggered routine diversion)
+# ---------------------------------------------------------------------------
+# Commit a63df52 added admission control to AdaptivePolicy: while
+# adaptive_mode is active, ROUTINE arrivals (routine_frac = 60% of flow)
+# are diverted at fixed cost divert_cost = 4.0 instead of queueing;
+# critical/urgent patients still queue for beds (see
+# AdaptivePolicy.should_divert in src/policies.py).  This section gives a
+# deliberately transparent LOWER bound on the gain from that lever:
+# numbered assumptions, fluid (deterministic) queueing arithmetic, no
+# tight analysis.  A referee can check every line.
+#
+# Mean routine service time: SERVICE_TIME_PARAMS[ROUTINE] = mu=1.0,
+# sigma=0.5 is lognormal, so E[S_rout] = exp(mu + sigma^2/2)
+# = exp(1.125) ~= 3.08 h.  We import it where available and fall back to
+# the hardcoded 3.0802 with this comment if the import fails.
+
+def _mean_routine_service_hours() -> float:
+    """E[S_rout] from SERVICE_TIME_PARAMS (lognormal mean), ~3.08 h."""
+    try:
+        from src.patient import SERVICE_TIME_PARAMS, Acuity
+
+        p = SERVICE_TIME_PARAMS[Acuity.ROUTINE]
+        return float(np.exp(p["mu"] + p["sigma"] ** 2 / 2.0))
+    except Exception:
+        # Hardcoded fallback: exp(1.0 + 0.5^2/2) = exp(1.125).
+        return float(np.exp(1.125))
+
+
+def shed_load_gain(
+    lambda_base: float,
+    surge_mult: float,
+    routine_frac: float = 0.6,
+    divert_cost: float = 4.0,
+    w_rout: float = 1.0,
+    surge_hours: float = 12.0,
+) -> dict:
+    """Theorem 3c -- lower bound on the net gain from diverting routines.
+
+    Numbered assumptions (all explicit, none hidden):
+      (S1) Surge shape: arrival rate jumps to lambda_1 = surge_mult *
+           lambda_base and holds constant for surge_hours = H.
+      (S2) Routine share: fraction routine_frac of surge arrivals are
+           routine, and every one is diverted while adaptive_mode is
+           active (matches should_divert with divert_routine=True).
+           Expected diverted count N = routine_frac * lambda_1 * H.
+      (S3) Capacity sized to baseline: service capacity mu = lambda_base
+           patients/hour, so the surge creates excess inflow
+           lambda_1 - mu = lambda_base*(surge_mult-1) per hour and a
+           fluid backlog B(t) = lambda_base*(surge_mult-1)*t.
+      (S4) Fluid wait lower-bounds expected wait: an arrival at time t
+           into the surge waits B(t)/mu = (surge_mult-1)*t (FIFO fluid),
+           and we ASSUME the true stochastic expected wait is >= this
+           fluid value (queue never idles during the surge).  Averaging
+           over uniform arrival epochs in [0, H] gives
+           W_min = (surge_mult - 1) * H / 2  (hours).
+      (S5) Divert cost: each diverted routine costs divert_cost in the
+           same units as queueing cost (default 4.0 = one routine
+           waiting 4 h at w_rout = 1).
+      (S6) Queued routine hour costs w_rout (default 1, the paper's
+           routine weight).  Critical/urgent patients are untouched by
+           diversion, so their costs cancel out of the comparison.
+
+    Bound:
+      avoided_queue_cost_lower_bound = N * w_rout * W_min
+      divert_cost_total              = N * divert_cost
+      net_gain_lower_bound           = N * (w_rout*W_min - divert_cost).
+
+    Positivity (shed leg alone): net > 0  iff
+      surge_hours * (surge_mult - 1) > 2 * divert_cost / w_rout.
+    Flash flood (3x, 12 h, cost 4.0, w_rout 1): 12*2 = 24 > 8 -> positive.
+    Tiny surge (1.1x, 2 h): 2*0.1 = 0.2 < 8 -> negative (correctly predicts
+    shedding is not worthwhile).
+
+    offered_load_shed_Erlangs = routine_frac*lambda_1*E[S_rout] is reported
+    for capacity-planning intuition; the bound itself uses waits (S4), not
+    Erlangs, so no double counting.
+    """
+    lambda_1 = float(lambda_base) * float(surge_mult)
+    H = float(surge_hours)
+    N = float(routine_frac) * lambda_1 * H
+    W_min = max(0.0, (float(surge_mult) - 1.0) * H / 2.0)
+    avoided = N * float(w_rout) * W_min
+    divert_total = N * float(divert_cost)
+    offered_erlangs = float(routine_frac) * lambda_1 * _mean_routine_service_hours()
+    return {
+        "offered_load_shed_Erlangs": float(offered_erlangs),
+        "divert_cost_total": float(divert_total),
+        "avoided_queue_cost_lower_bound": float(avoided),
+        "net_gain_lower_bound": float(avoided - divert_total),
+        "W_min_hours": float(W_min),
+        "N_diverted_expected": float(N),
+    }
+
+
+def bound_adaptive_gain_shedding(
+    T: int,
+    delta_min: float,
+    B_max: int,
+    lambda_0: float = 10.0,
+    *,
+    surge_mult: float,
+    surge_hours: float = 12.0,
+    routine_frac: float = 0.6,
+    divert_cost: float = 4.0,
+    w_rout: float = 1.0,
+    M: int = 1,
+    h: float | None = None,
+    cost: str = "worst",
+    overshoot: str = "best",
+    Gamma: float = 0.2,
+    Gamma_eff: float = 0.12,
+) -> dict:
+    """Theorem 3c composed with Theorem 3a -- net adaptive gain with shedding.
+
+    Composition (no new assumptions beyond S1--S6 + Theorems 3a/3c):
+      net_gain >= shed_net - overhead,
+    where shed_net = shed_load_gain(... )["net_gain_lower_bound"] is the
+    post-detection shedding gain and overhead =
+    bound_adaptive_gain(...)["overhead"] is the detection + OCO overhead
+    beyond an oracle that knew the change point.
+
+    Exactly when the bound is positive:
+      Let m = surge_mult, H = surge_hours, c = divert_cost, w = w_rout,
+      N = routine_frac * lambda_0 * m * H, and O = overhead(T, delta_min,
+      B_max, ...).  Then net_gain > 0  iff
+        N * (w*(m-1)*H/2 - c) > O,
+      i.e.  H*(m-1) > 2*c/w  (shed leg positive, necessary)  AND the shed
+      surplus clears the detection overhead O (sufficient).  Concretely:
+      larger surge_mult / longer surge_hours help quadratically in H and
+      linearly in m; larger divert_cost hurts linearly; larger T or smaller
+      delta_min grow O = O(log T) + C*(h+kappa)/D_KL and hurt.
+    """
+    shed = shed_load_gain(lambda_0, surge_mult, routine_frac, divert_cost,
+                          w_rout, surge_hours)
+    g = bound_adaptive_gain(T, delta_min, B_max, lambda_0, M=M, h=h,
+                            cost=cost, overshoot=overshoot,
+                            Gamma=Gamma, Gamma_eff=Gamma_eff)
+    overhead = float(g["overhead"])
+    shed_net = float(shed["net_gain_lower_bound"])
+    net = shed_net - overhead if np.isfinite(overhead) else float("-inf")
+    return {"shed": shed, "shed_net": shed_net, "overhead": overhead,
+            "net_gain": float(net), "rho": float(g["rho"]), "C": float(g["C"]),
+            "delay": float(g["delay"])}
