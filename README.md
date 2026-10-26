@@ -52,6 +52,8 @@ This bounds the *overhead* relative to an oracle that already knew the change ti
 
 **Detection delay.** The CUSUM detects step shifts in 2.13 hours (Lorden bound: 2.93 h) and gradual drifts in 5.83 hours. Zero false alarms across all 30 baseline replications. Threshold sensitivity is mild: h = 3, 5, 8 give 12.7%, 11.3%, 9.9% on the step surge.
 
+**Tail risk of the gain.** The saving is not carried by a few lucky replications. Across the same 30 paired replications, the worst fifth still saves 7,737 (Flash Flood), 18,957 (Creeping Crisis), and 4,341 (Acuity Flip) — 83–92% of the mean gain — and the saving is positive in 30/30 replications in every surge scenario (lower-tail CVaR80). The baseline saving is exactly zero. Tail estimates from 30 replications are coarse (CVaR90 averages three runs); see [`docs/regret_tail_risk.md`](docs/regret_tail_risk.md).
+
 **Equity check.** Diversion targets routine arrivals only, so critical and urgent waits are *identical* between policies in every scenario (e.g. 21.8h critical, 43.2h urgent under Flash Flood). Routine mean wait among served patients falls 46.6→45.2h (Flash Flood), 47.0→43.7h (Creeping Crisis); 212/468/118 routine patients per replication are diverted. Whether this is a welfare gain or a transfer of burden depends on how diverted patients are weighted — an equity-averse objective charging their counterfactual ED wait would score the same policy near zero.
 
 **Long-horizon gain dynamics (T=168, 20 reps).** The regret gain cancels the oracle exactly — both policies share one hindsight optimum per replication, so `G(t) = C_robust(t) − C_adaptive(t)` is estimated from realized costs with no oracle approximation. The per-hour margin tracks shift intensity rather than time:
@@ -74,7 +76,7 @@ Admission control earns a large per-hour margin while a shift is active and gain
 ## Repository Structure
 
 ```
-├── src/                  Core library (14 modules)
+├── src/                  Core library (15 modules)
 │   ├── cusum.py          Poisson CUSUM with Monte Carlo calibration
 │   ├── environment.py    SimPy discrete-event ED simulation
 │   ├── oracle.py         Hindsight MILP oracle via HiGHS
@@ -85,6 +87,7 @@ Admission control earns a large per-hour margin while a shift is active and gain
 │   ├── calibration.py    NHAMCS-based parameter estimation
 │   ├── patient.py        Patient data model and acuity taxonomy
 │   ├── regret.py         Regret computation utilities
+│   ├── risk.py           Tail-risk (CVaR) summaries of paired regrets
 │   ├── mimic_loader.py   MIMIC-IV data loading
 │   ├── mimic_calibrator.py   MIMIC-IV parameter calibration
 │   └── plotting.py       Publication-quality matplotlib style
@@ -95,10 +98,12 @@ Admission control earns a large per-hour margin while a shift is active and gain
 │   ├── run_factorial.py        Parametrized factorial sensitivity sweep
 │   ├── run_long_horizon.py     T=168h regret trajectories
 │   ├── run_mimic_validation.py MIMIC-IV validation pipeline
+│   ├── run_regret_cvar.py      Tail-risk (CVaR) view of the 30-rep regrets
 │   ├── power_analysis.py       Required replications for 80% power
 │   ├── make_figures.py         Paper figures (4 vector PDFs)
 │   └── manifest.py             Run provenance (git hash, seeds, params)
 ├── dashboard/            Streamlit interactive visualization
+├── notebooks/            Exploratory analysis (regret_tail_risk.ipynb)
 ├── paper/                Manuscript (17pp) and bibliography
 ├── data/                 Calibrated parameters and MIMIC-IV demo
 └── results/              Generated experimental output (gitignored)
@@ -153,6 +158,9 @@ Output includes average wait, max wait, P95 wait, total cost, oracle cost (V*), 
 # Full 30-replication stress test suite (4 scenarios) -> results/multi_rep_*.csv
 python -m experiments.run_stress_tests
 
+# Tail-risk (CVaR) re-reading of the paired regrets -> results/regret_cvar.csv
+python -m experiments.run_regret_cvar
+
 # CUSUM threshold calibration (20×15 grid)
 python -m experiments.run_calibration
 
@@ -193,6 +201,7 @@ Opens an interactive visualization with live policy comparison, regret analysis,
 
 - **[Paper](paper/paper.tex)** - 17-page manuscript with theoretical analysis, negative-result audit, and empirical results. Builds clean with `pdflatex && bibtex && pdflatex && pdflatex` (0 errors, 0 undefined references).
 - **[Revision blueprint](docs/revision_blueprint.md)** - Venue analysis, section-by-section verdicts, and missing-citation list used to restructure the paper for Health Care Management Science.
+- **[Tail risk of the gain](docs/regret_tail_risk.md)** - CVaR re-reading of the 30-replication paired regrets: how much the adaptive policy still saves in its worst runs.
 
 ---
 
