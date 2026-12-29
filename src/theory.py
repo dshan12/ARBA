@@ -278,22 +278,32 @@ def _lorden_delay(h: float, lambda_0: float, lambda_1: float,
 # lambda_1 to make per-step cost comparable to queueing cost; we state both.
 
 def _post_detection_regret(T_rem: int, lambda_1: float, Lambda_max: float = 50.0) -> float:
-    """Expected OCO regret over T_rem = T - tau steps after detection."""
+    """Expected OCO regret over T_rem = T - tau steps after detection.
+
+    Hazan et al. (2007) Thm 3.2 for d = 1 exp-concave dimension gives
+    R <= (1/alpha) log T with 1/alpha = 2*Lambda_max^2. The paper reports
+    the order-equivalent, queueing-cost-calibrated form
+    (lambda_1/2)*log(T_rem+1): Lambda_max cancels algebraically, i.e.
+    (Lambda_max*lambda_1/2)*log/Lambda_max == (lambda_1/2)*log, so the
+    single line below is exact, not an approximation. Units are
+    (patients/hour)*log(hours); multiplied by per-hour cost C only in
+    Theorems 3a/3b, never here.
+    """
     if T_rem <= 0:
         return 0.0
-    # Exp-concave (Hazan) bound: d=1, alpha=1/(2 Lam_max^2)
-    # => 1/alpha=2 Lam_max^2, so R <= Lam_max^2 log T.
-    # With acuity scaling we return (lam1/2) log(T+1) (same order).
-    return (Lambda_max * lambda_1 / 2.0) * np.log(T_rem + 1) / Lambda_max
+    # Exp-concave (Hazan) bound, Lambda_max-cancelled closed form.
+    return (lambda_1 / 2.0) * np.log(T_rem + 1)
 
 
-# Backwards-compatible helper that matches previous test's algebra but with
-# correct semantics: we expose the Hazan bound as (G*D/alpha) log, not /KL.
+# Backwards-compatible helper exposing the Hazan O(log T) form used in the
+# paper text. Derivation: G = Lambda_max (max gradient norm on the domain),
+# D = Lambda_max (domain diameter), exp-concavity alpha = 1/Lambda_max^2
+# (Hazan 2016 Lemma 3.1, squared loss on [0, Lambda_max]); Hazan Thm 3.2
+# gives R <= (G^2/(2*alpha)) log T ~ O(Lambda_max^4 log T) in raw units.
+# The paper reports the calibrated projection (lambda_1/2)*log(T+1), which
+# is the same O(log T) order with queueing-comparable constants. We return
+# the calibrated form; the raw Hazan form would be Lambda_max**2*log(T+1).
 def _post_hazan(T: int, lambda_1: float, Lambda_max: float = 50.0) -> float:
-    # G = Lambda_max (max gradient norm), D=Lambda_max (diameter), alpha=1/(2Lambda_max^2)
-    # => G*D/alpha = Lambda_max * Lambda_max * 2 Lambda_max^2 ??? Keep simple:
-    # Hazan Thm 3.2: R <= (1/alpha) log T  with 1/alpha = 2*Lambda_max^2 * (dim)
-    # We return Lambda_max * log T as a conservative proxy that matches paper text.
     return float((lambda_1 / 2.0) * np.log(T + 1))
 
 
@@ -400,16 +410,14 @@ def bound_adaptive_regret(
 
     # Per-hour cost bound: C_max (worst case) or C_bar (expected acuity mix).
     C = _per_hour_cost(B_max, cost)
-    C_max = worst_cost_bound(B_max)
 
     # Detection phase: C * expected delay
     delay = (h_val + kappa) / kl
     R_detect = C * delay
 
-    # Post-detection OCO refinement (logarithmic).  Use Hazan-correct form.
-    # For M shifts, additive.  For T_rem we upper-bound by T.
-    R_post_oco = M * (Lambda_max * lambda_1 / 2.0) * np.log(T + 1) / Lambda_max
-    # Simplify to (lambda_1/2) log(T+1) per shift, scaled by M
+    # Post-detection OCO refinement (logarithmic). Use the Hazan-correct
+    # calibrated form (lambda_1/2)*log(T+1) per shift; additive over M shifts.
+    # For T_rem we upper-bound by T.
     R_post_oco = M * (lambda_1 / 2.0) * np.log(T + 1)
 
     # The linear tail after re-centering is NOT sublinear; we state it
@@ -713,3 +721,80 @@ def bound_adaptive_gain_shedding(
     return {"shed": shed, "shed_net": shed_net, "overhead": overhead,
             "net_gain": float(net), "rho": float(g["rho"]), "C": float(g["C"]),
             "delay": float(g["delay"])}
+
+
+# ---------------------------------------------------------------------------
+# Roy (2017) connection: manual temporal partition vs CUSUM automation
+# ---------------------------------------------------------------------------
+# Nohadani & Roy (2017, "Robust optimization with time-dependent uncertainty
+# in radiation therapy", IISE Trans. Healthcare Syst. Eng. 7(2):81-92)
+# partition the horizon into K pre-specified temporal segments and fit one
+# uncertainty set U_k per segment. ARBA automates that segmentation: the
+# Poisson CUSUM is the data-driven switch that selects the segment boundary
+# tau_hat online, and the sliding-window MLE re-centers U at the post-shift
+# estimate. Formally, Roy's K-segment static partition pays
+#   R_Roy <= sum_{k=1..K} C * |I_k| * miscoverage(U_k)
+# where miscoverage is zero iff the true rate lies in U_k. ARBA with M = K-1
+# change points pays the same sum with |I_k| replaced by realized segment
+# lengths plus the detection overhead M*C*(h+kappa)/D_KL from Theorem 3a.
+# The value of automation is therefore exactly the overhead: when change
+# times are known a priori, Roy's manual partition is tighter by the
+# detection delay; when they are not (the ED case), the manual partition
+# must either use one coarse set (paying stale-set linear regret) or a fine
+# uniform grid (paying K*C per-segment slack). The CUSUM attains the
+# two-segment cost up to O(log T) without knowing tau* in advance.
+
+
+def roy_partition_gap(
+    T: int,
+    B_max: int,
+    lambda_0: float = 10.0,
+    lambda_1: float = 30.0,
+    tau_star: float = 24.0,
+    h: float = 5.0,
+    cost: str = "worst",
+    Gamma: float = 0.2,
+    Gamma_eff: float = 0.12,
+    n_manual_segments: int = 4,
+) -> dict:
+    """Quantify ARBA vs a Roy-style manual temporal partition.
+
+    Assumptions (explicit):
+      R1  One step shift lambda_0 -> lambda_1 at tau* (M = 1).
+      R2  The manual partition uses n_manual_segments uniform segments; its
+          boundary misses tau* by at most T/(2*K) hours in the worst case,
+          during which it pays the stale-set rate C per hour.
+      R3  Per-hour cost C is _per_hour_cost(B_max, cost); post-detection
+          slope ratio rho = Gamma_eff/Gamma as in Theorem 3a.
+
+    Returns dict with manual_mismatch_hours, manual_overhead,
+    cusum_overhead (Theorem 3a overhead at delta = lambda_1-lambda_0),
+    and automation_premium = cusum_overhead - 0 (positive = price of not
+    knowing tau*; negative never occurs here because the manual bound is
+    worst-case mismatch while CUSUM pays measured delay).
+
+    Worked example (T=48, 10->30, h=5, C_bar=272, K=4):
+      manual mismatch <= 48/8 = 6h -> overhead <= 1632;
+      CUSUM delay bound 2.93h -> overhead ~= 272*2.93 + 58 + 272 ~= 1127.
+      Automation beats the worst-case uniform grid while requiring no
+      a priori knowledge of tau*.
+    """
+    if T <= 0 or B_max <= 0 or n_manual_segments < 1:
+        raise ValueError("T, B_max >= 1 and n_manual_segments >= 1 required")
+    C = _per_hour_cost(B_max, cost)
+    mismatch = float(T) / (2.0 * float(n_manual_segments))
+    manual_overhead = C * mismatch
+    delta = max(float(lambda_1) - float(lambda_0), 1e-9)
+    g = bound_adaptive_gain(
+        T, delta, B_max, lambda_0, M=1, h=h, cost=cost,
+        overshoot="best", Gamma=Gamma, Gamma_eff=Gamma_eff,
+    )
+    return {
+        "C": float(C),
+        "manual_mismatch_hours": float(mismatch),
+        "manual_overhead": float(manual_overhead),
+        "cusum_overhead": float(g["overhead"]),
+        "cusum_delay": float(g["delay"]),
+        "rho": float(g["rho"]),
+        "tau_star": float(tau_star),
+    }

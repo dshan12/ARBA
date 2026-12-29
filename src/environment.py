@@ -1,9 +1,10 @@
 from enum import Enum
+from inspect import Parameter, signature
 
 import numpy as np
 import simpy
 
-from src.patient import SERVICE_TIME_PARAMS, Acuity, Patient
+from src.patient import ACUITY_WEIGHTS, SERVICE_TIME_PARAMS, Acuity, Patient
 
 
 class Scenario(str, Enum):
@@ -25,6 +26,17 @@ class EDEnvironment:
         amplitude: float = 0.3,
         phase: float = np.pi / 2,
         shadow_diversion: bool = False,
+        # Staffing coupling ( nurse-constrained capacity ).
+        # OFF by default (staff_beds=None -> effective capacity = B_max):
+        # every published result is bit-identical with defaults. When set,
+        # staff_beds caps the beds that can be simultaneously occupied
+        # (1:1 nurse:bed mapping within a shift, handoffs instantaneous,
+        # no absenteeism -- rostering dynamics are out of scope). The night
+        # shift (night_hours, default 23:00-07:00) staffs
+        # floor(staff_beds * staff_night_ratio) beds.
+        staff_beds: int | None = None,
+        staff_night_ratio: float = 1.0,
+        night_hours: tuple[int, int] = (23, 7),
     ):
         self.env = simpy.Environment()
         self.B_max = B_max
@@ -43,6 +55,17 @@ class EDEnvironment:
         self.shadow_diversion = bool(shadow_diversion)
         self.shadow_queue: list[Patient] = []
         self.n_shadow_served: int = 0
+        # Staffing state (see __init__ docs). Validated below.
+        if staff_beds is not None and staff_beds <= 0:
+            raise ValueError(f"staff_beds must be > 0, got {staff_beds}")
+        if not 0.0 < staff_night_ratio <= 1.0:
+            raise ValueError(
+                f"staff_night_ratio must be in (0, 1], got {staff_night_ratio}"
+            )
+        self.staff_beds = staff_beds
+        self.staff_night_ratio = float(staff_night_ratio)
+        self.night_hours = night_hours
+        self.capacity_log: list[tuple[float, int]] = []
         # Diurnal shape: set from calibration (e.g. MIMIC) or left at the
         # NHAMCS default. Previously hardcoded in lambda_t(), which silently
         # ignored calibrated values.
@@ -137,6 +160,23 @@ class EDEnvironment:
                 return self.queues[acuity].pop(0)
         return None
 
+    def effective_capacity(self, t: float) -> int:
+        """Staffed bed cap at hour t (<= B_max).
+
+        Default (staff_beds=None): B_max at all hours -- legacy behavior.
+        Otherwise min(B_max, staffed(t)) with the night-shift derate
+        floor(staff_beds * staff_night_ratio) during night_hours.
+        """
+        if self.staff_beds is None:
+            return self.B_max
+        hod = float(t) % 24.0
+        start, end = self.night_hours
+        is_night = (hod >= start or hod < end) if start > end else (start <= hod < end)
+        staffed = self.staff_beds
+        if is_night:
+            staffed = int(np.floor(self.staff_beds * self.staff_night_ratio))
+        return min(self.B_max, staffed)
+
     def _drain_shadow(self):
         """Serve queued shadow patients into genuinely idle capacity.
 
@@ -163,7 +203,8 @@ class EDEnvironment:
         """
         if not self.shadow_diversion or not self.shadow_queue:
             return
-        while self.shadow_queue and self.B_occ < self.B_max:
+        cap = self.effective_capacity(self.env.now)
+        while self.shadow_queue and self.B_occ < cap:
             if any(
                 self.queues[ac]
                 for ac in (Acuity.CRITICAL, Acuity.URGENT, Acuity.ROUTINE)
@@ -175,10 +216,12 @@ class EDEnvironment:
             self.n_shadow_served += 1
 
     def _try_admit_from_queues(self):
-        while self.B_occ < self.B_max:
+        cap = self.effective_capacity(self.env.now)
+        while self.B_occ < cap:
             if self.allocation_policy is not None:
                 state = {
                     "B_occ": self.B_occ,
+                    "B_cap": self.effective_capacity(self.env.now),
                     "q_crit": len(self.queues[Acuity.CRITICAL]),
                     "q_urg": len(self.queues[Acuity.URGENT]),
                     "q_rout": len(self.queues[Acuity.ROUTINE]),
@@ -191,7 +234,7 @@ class EDEnvironment:
                     (Acuity.ROUTINE, "admit_routine"),
                 ]:
                     for _ in range(action.get(key, 0)):
-                        if self.B_occ < self.B_max and self.queues[acuity]:
+                        if self.B_occ < cap and self.queues[acuity]:
                             p = self.queues[acuity].pop(0)
                             self._start_treatment(p)
                             admitted_any = True
@@ -216,27 +259,45 @@ class EDEnvironment:
 
     def run(self, duration: float, allocation_policy=None):
         self.allocation_policy = allocation_policy
-        # Closed-loop change-detection feed: the policy's CUSUM must observe
-        # hourly arrival counts DURING the run so detections can causally
-        # affect subsequent admissions. Bins are flushed when the clock
-        # passes the hour boundary (empty hours feed 0 — negative evidence).
-        # Only complete hours are fed; the trailing partial hour is dropped.
-        bin_hour = 0
         bin_count = 0
+        bin_weight_sum = 0.0
+        last_flushed = int(self.env.now)
+        updater = getattr(allocation_policy, "update", None)
+        parameters = signature(updater).parameters if updater is not None else {}
+        accepts_kwargs = any(p.kind == Parameter.VAR_KEYWORD for p in parameters.values())
 
-        def _feed_policy(count: float, t: float):
-            updater = getattr(allocation_policy, "update", None)
-            if updater is None:
+        def flush_hour():
+            nonlocal bin_count, bin_weight_sum, last_flushed
+            hour = int(self.env.now)
+            if last_flushed == hour:
                 return
-            try:
-                updater([float(count)], current_time=float(t))
-            except TypeError:
-                # Policies whose update() takes no timestamp (e.g. the base
-                # AllocationPolicy.update(actual_arrivals)).
-                updater([float(count)])
+            if updater is not None:
+                kwargs = {}
+                if accepts_kwargs or "current_time" in parameters:
+                    kwargs["current_time"] = float(self.env.now)
+                if accepts_kwargs or "arrival_weights" in parameters:
+                    kwargs["arrival_weights"] = (
+                        [bin_weight_sum / bin_count] if bin_count else None
+                    )
+                updater([float(bin_count)], **kwargs)
+            bin_count = 0
+            bin_weight_sum = 0.0
+            last_flushed = hour
+
+        def hourly_loop():
+            # Observe completed bins at their boundary, even without arrivals.
+            # A capacity increase can also admit patients already waiting.
+            previous_cap = self.effective_capacity(self.env.now)
+            while self.env.now + 1 < duration:
+                yield self.env.timeout(1)
+                flush_hour()
+                cap = self.effective_capacity(self.env.now)
+                if cap > previous_cap:
+                    self._try_admit_from_queues()
+                previous_cap = cap
 
         def admission_loop():
-            nonlocal bin_hour, bin_count
+            nonlocal bin_count, bin_weight_sum
             while self.env.now < duration:
                 lam = self.lambda_t(self.env.now)
                 interarrival = self.rng.exponential(1.0 / max(lam, 0.1))
@@ -245,21 +306,21 @@ class EDEnvironment:
                 if self.env.now > duration:
                     break
 
+                if self.env.now == int(self.env.now):
+                    # An arrival scheduled earlier than the clock event can
+                    # tie the boundary; it belongs to the next hour.
+                    flush_hour()
+
                 # Idle capacity check (shadow mode only, no-op otherwise):
                 # if the ED is unoccupied and nobody real is waiting, the
                 # counterfactual replay of any earlier diverted arrival is
                 # resolved before the new arrival competes for the bed.
                 self._drain_shadow()
 
-                # Flush every hour completed before this arrival.
-                now_hour = int(self.env.now)
-                while bin_hour < now_hour:
-                    _feed_policy(bin_count, bin_hour + 1)
-                    bin_hour += 1
-                    bin_count = 0
                 bin_count += 1
 
                 acuity = self.sample_acuity(t=self.env.now)
+                bin_weight_sum += float(ACUITY_WEIGHTS[acuity])
                 params = SERVICE_TIME_PARAMS[acuity]
                 service_time = self.rng.lognormal(
                     mean=params["mu"], sigma=params["sigma"]
@@ -297,32 +358,33 @@ class EDEnvironment:
                     self.queues[patient.acuity].append(patient)
                     state = {
                         "B_occ": self.B_occ,
+                        "B_cap": self.effective_capacity(self.env.now),
                         "q_crit": len(self.queues[Acuity.CRITICAL]),
                         "q_urg": len(self.queues[Acuity.URGENT]),
                         "q_rout": len(self.queues[Acuity.ROUTINE]),
                     }
                     action = allocation_policy.get_action(state)
+                    cap_now = self.effective_capacity(self.env.now)
                     for acuity, key in [
                         (Acuity.CRITICAL, "admit_critical"),
                         (Acuity.URGENT, "admit_urgent"),
                         (Acuity.ROUTINE, "admit_routine"),
                     ]:
                         for _ in range(action.get(key, 0)):
-                            if self.B_occ < self.B_max and self.queues[acuity]:
+                            if self.B_occ < cap_now and self.queues[acuity]:
                                 p = self.queues[acuity].pop(0)
                                 self._start_treatment(p)
                 else:
-                    if self.B_occ < self.B_max:
+                    if self.B_occ < self.effective_capacity(self.env.now):
                         self._start_treatment(patient)
                     else:
                         self.queues[patient.acuity].append(patient)
 
+        self.env.process(hourly_loop())
         self.env.process(admission_loop())
         self.env.run(until=duration)
-        # Flush remaining complete hours so the detector sees the full run.
-        final_hour = int(self.env.now)
-        while bin_hour < final_hour:
-            _feed_policy(bin_count, bin_hour + 1)
-            bin_hour += 1
-            bin_count = 0
+        # SimPy stops before processing events at the horizon. Record the
+        # final complete bin, without starting treatment at the endpoint.
+        if duration == int(duration):
+            flush_hour()
         return self.patients

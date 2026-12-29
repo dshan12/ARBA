@@ -45,7 +45,7 @@ This paper addresses the fundamental limitation by answering the following quest
 
 \paragraph{Related work.} Our work bridges four distinct literatures. First, \citet{bertsimas2004price} introduced $\Gamma$-robustness, which interpolates between nominal and worst-case optimization via a budget-of-uncertainty parameter; \citet{bertsimas2011theory} survey the broader theory and applications. \citet{chan2016robust} applied robust optimization to ED staffing, and \citet{nohadani2017robust} extended the framework to time-dependent uncertainty sets in radiation therapy, demonstrating that uncertainty sets can be partitioned across temporal segments. Our work automates this segmentation using sequential change detection, placing the CUSUM trigger inside the adjustable robust optimization paradigm of \citet{bental2004adjustable} as a data-driven recourse rule that adapts the uncertainty set mid-horizon. Precedent for moving beyond worst-case hedging comes from \citet{sun2023equitable}, who use CVaR constraints over historical demand to control tail risk in anesthesiologist scheduling, noting that worst-case robust solutions are excessively conservative in day-to-day clinical operations while hedging only the upper tail reduces conservativeness; our CUSUM-triggered re-centering pursues the same goal adaptively rather than through a static risk measure. Distributionally robust optimization \citep{delage2010distributionally,wiesemann2014distributionally} is the natural alternative to our box-set approach; we retain box sets because they admit closed-form sequential policies, whereas moment-based ambiguity sets are far costlier to re-solve online.
 
-Second, sequential change-point detection dates to \citet{page1954continuous}, who introduced the CUSUM for quality control in manufacturing. \citet{lorden1971procedures,moustakides1986optimal} established CUSUM's optimality: among all stopping rules with a given in-control false-alarm rate, CUSUM minimizes the worst-case detection delay. \citet{lai1995sequential} and \citet{tartakovsky2014sequential} provide comprehensive surveys. Prospective CUSUM surveillance is established practice in public health and hospital monitoring \citep{sonesson2003review,unkel2012statistical}. These theoretical guarantees make CUSUM the natural detector for our setting.
+Second, sequential change-point detection dates to \citet{page1954continuous}, who introduced the CUSUM for quality control in manufacturing. \citet{lorden1971procedures,moustakides1986optimal} established CUSUM's optimality: among all stopping rules with a given in-control false-alarm rate, CUSUM minimizes the worst-case detection delay. \citet{lai1995sequential} and \citet{tartakovsky2014sequential} provide comprehensive surveys. Prospective CUSUM surveillance is established practice in public health and hospital monitoring \citep{sonesson2003review,unkel2012statistical}, including risk-adjusted CUSUM charts that condition the surveillance statistic on patient covariates for clinical quality monitoring \citep{roy2020riskadjusted}. Our acuity-weighted detector (Section~\ref{sec:adaptive-policy}) is the operational analogue for demand surveillance: where \citet{roy2020riskadjusted} risk-adjust by patient covariates, we weight the hourly arrival count by mean acuity severity, so a composition shift moves the statistic even when raw volume does not. These theoretical guarantees make CUSUM the natural detector for our setting.
 
 Third, the online convex optimization literature provides regret bounds for sequential decision-making. \citet{zinkevich2003online} proved $\mathcal{O}(\sqrt{T})$ regret for online gradient descent, and \citet{hazan2007logarithmic} established $\mathcal{O}(\log T)$ regret for exp-concave losses via the Online Newton Step. Our post-detection rate estimation falls into this framework. The closest work to ours is \citet{golrezaei2026online}, who study online robust resource allocation with adaptive regret in a stationary setting; our contribution is extending their framework to non-stationary environments via change detection.
 
@@ -405,6 +405,23 @@ When the CUSUM triggers, the policy:
 
 While in adaptive mode, the rate estimate is updated via exponential smoothing: $\hat{\lambda}_t = 0.7\hat{\lambda}_{t-1} + 0.3\bar{X}_{\text{window}}$. When the estimate returns to within $\epsilon = 0.5$ of the original baseline, the policy reverts to standard robust mode and diversion stops.
 
+\paragraph{Acuity-weighted detection (optional, off by default).}
+The raw CUSUM watches volume only, so a pure composition shift is invisible to it.
+With \texttt{weighted\_cusum=True}, the environment feeds the per-hour mean
+acuity weight $\bar{w}_t$ alongside the count and the detector scores
+$\tilde{X}_t = X_t \cdot \bar{w}_t / \bar{w}_0$, where $\bar{w}_0 = 13.6$ is the
+null-mix expected weight ($0.1\cdot100 + 0.3\cdot10 + 0.6\cdot1$).
+Under a Poisson arrival model with independent acuity marks, this is a
+scaled compound Poisson sum. It preserves the null mean but not the Poisson
+law, so Theorem~1 does not directly apply. The reference weight needs to
+match the null mix, and false-alarm rates and delays for this variant should
+be assessed empirically. Risk-adjustment precedent is \citet{roy2020riskadjusted}.
+In six exploratory replications with a mid-run composition flip
+10/30/60 $\to$ 25/45/30 and a $2\times$ volume surge at $t=24$, weighted
+detection occurred after 1--2~h versus 3--5~h for raw detection at $h=5$.
+At $h=8$, weighted detection took 1--3~h and no baseline alarm was observed
+in six runs. These runs do not establish equal in-control average run lengths.
+
 \section{Theoretical Analysis}
 \label{sec:theory}
 
@@ -550,8 +567,6 @@ $(1-\rho)C_{\max}T-O(\log T)$, i.e.\ linear improvement with logarithmic overhea
 \begin{proof}[Proof sketch]
 1. Apply \eqref{eq:decomp} and bound each term as above.  Detection uses
 Theorem~\ref{thm:lorden}; post-OCO uses Hazan \eqref{eq:hazan}.  The linear
-1. Apply \eqref{eq:decomp} and bound each term as above.  Detection uses
-Theorem~\ref{thm:lorden}; post-OCO uses Hazan \eqref{eq:hazan}.  The linear
 tail follows because after $\tau$ the queue sees $\hat\lambda$ within
 $\pm\sqrt{\lambda_1/w}$ of $\lambda_1$, so the robust LP with
 $\mathcal{U}(\hat\lambda,\Gamma_{\text{eff}})$ is feasible for the true
@@ -590,10 +605,14 @@ We implement the ED simulation in SimPy, a process-based discrete-event simulati
 The \texttt{EDEnvironment} class manages all patient dynamics:
 \begin{itemize}
 \item \textbf{Bed resource:} A \texttt{simpy.Resource} with capacity $B_{\max} = 20$ beds.
-\item \textbf{Arrival generation:} Inter-arrival times are drawn from $\operatorname{Exponential}(1/\lambda(t))$ where $\lambda(t)$ follows \eqref{eq:nhpp}. This produces a non-homogeneous Poisson process.
+\item \textbf{Arrival generation:} At each arrival, the simulator evaluates the rate in
+\eqref{eq:nhpp} and holds it fixed for the next exponential inter-arrival draw
+(with a floor of 0.1 arrivals per hour). This approximates the specified NHPP;
+it can lag a rate change that occurs between two arrivals.
 \item \textbf{Service times:} Log-normally distributed per acuity class.
 \item \textbf{Queueing:} Separate FIFO queues per acuity level. On each arrival, the policy's \texttt{get\_action} method is called with the current state and determines admissions from the queue.
 \item \textbf{Discharge:} When a patient completes service, the bed is released and the policy is re-invoked to admit from the queue.
+\item \textbf{Staffing coupling (optional, off by default):} \texttt{EDEnvironment} accepts a staffed-bed cap \texttt{staff\_beds} with a night-shift derate (\texttt{staff\_night\_ratio}, default night 23:00--07:00); the effective capacity is $\min(B_{\max}, \text{staffed}(t))$ and is passed to policies via the state field \texttt{B\_cap}. Assumptions are explicit and narrow: 1:1 nurse:bed mapping within a shift, instantaneous handoffs, no absenteeism --- rostering dynamics remain out of scope. All headline results use full staffing (cap $= B_{\max}$). Measured sanity check (robust policy, 12~h $3\times$ surge, seed 42): capping 20 beds at 10 staffed raises total cost 229{,}871 $\to$ 325{,}266; a 0.5 night derate alone raises it to 247{,}848, confirming staffing binds through the same queueing channel as bed scarcity.
 \end{itemize}
 
 \subsection{Scenarios}
@@ -656,6 +675,14 @@ We report mean $\pm$ 95\% confidence interval across replications. Statistical s
 As an equity diagnostic, we additionally report acuity-stratified waits: for each scenario, policy, replication, and acuity level, \texttt{results/acuity\_waits.csv} records the mean and maximum wait alongside the number of patients included. Patients diverted to alternate care are excluded from the wait statistics and counted separately, while non-diverted patients who are never served are assigned a wait equal to the full horizon. This stratification reveals whether aggregate regret reductions come at the expense of any single acuity class.
 
 \section{Results}
+
+The tables in this section describe the original analysis. A later run of the
+repository's stress-test script reports paired total-cost savings of 3.53\%,
+4.54\%, and 0.62\% for its three surge configurations and no difference at
+baseline. Those percentages use static robust total cost as the denominator.
+The run uses a sustained step in the configuration named
+\texttt{creeping\_crisis}; the repository README gives the scenario labels and
+paired intervals for that run.
 
 \subsection{Regret Comparison}
 
@@ -828,13 +855,13 @@ The validation pipeline applies the calibrated acuity mix and diurnal shape at e
 
 \paragraph{Sublinearity.} The 48-hour horizon limits asymptotic analysis. While the empirical regret trajectories are qualitatively consistent with sublinear growth for the adaptive policy, longer experiments (168+ hours, as supported by \texttt{main.py}) would be needed to conclusively estimate the growth exponent. The theoretical bound from Lorden's inequality guarantees that detection delay is $\mathcal{O}(\log T)$ for thresholds $h = \Theta(\log T)$, but the post-detection regret scaling depends on the rate estimation accuracy and remains an open question for this specific setting.
 
-\paragraph{Modeling assumptions.} Several modeling choices merit discussion. The action space excludes discharge decisions, which would affect bed availability dynamics in practice. The CUSUM operates on raw arrival counts rather than acuity-weighted counts, which limits sensitivity to composition shifts like the Acuity Flip scenario. The assumption of known post-shift magnitude $\lambda_1$ for CUSUM calibration is unrealistic in practice; adaptive CUSUM variants that estimate $\lambda_1$ online are a natural extension.
+\paragraph{Modeling assumptions.} Several modeling choices merit discussion. The action space excludes discharge decisions, which would affect bed availability dynamics in practice. The default CUSUM operates on raw arrival counts rather than acuity-weighted counts, which limits sensitivity to composition shifts like the Acuity Flip scenario; the acuity-weighted variant (Section~\ref{sec:adaptive-policy}) is now wired end-to-end through the simulation loop and evaluated, at the documented cost of a recalibrated (higher) threshold to hold $\text{ARL}_0$. Nurse staffing enters only as a staffed-bed cap with a night derate; rostering dynamics, absenteeism, and physician constraints are out of scope. The assumption of known post-shift magnitude $\lambda_1$ for CUSUM calibration is unrealistic in practice; adaptive CUSUM variants that estimate $\lambda_1$ online are a natural extension.
 
 \section{Conclusion}
 
 We presented an adaptive-regret framework for ED bed allocation that combines CUSUM change detection with admission control plus $\Gamma$-matched reservation. The framework detects distribution shifts via a Poisson log-likelihood ratio CUSUM and responds by diverting routine arrivals at fixed cost while the surge is confirmed. Lorden's inequality provides a finite-sample bound on detection delay. In a SimPy ED simulation with NHAMCS-calibrated parameters, the adaptive policy achieves 0.0--39.2\% regret reduction over a $\Gamma$-matched static robust policy across four scenarios, with the largest gain under sustained gradual drift and zero gain (by design) when no surge occurs. A MIMIC-IV validation pipeline confirms a smaller 1.8\% improvement under real-data-calibrated acuity. Detection delays are well within theoretical bounds (2.1h for step shifts, 5.8h for drifts, zero false alarms).
 
-\paragraph{Future work.} Several extensions are natural. First, incorporating acuity-weighted CUSUM statistics would improve sensitivity to composition shifts. Second, adaptive CUSUM variants that estimate the post-shift magnitude online would relax the assumption of known $\lambda_1$. Third, extending the MDP formulation to include discharge decisions and stochastic service times would increase realism. Fourth, validation on the full MIMIC-IV-ED dataset (with ESI scores) would strengthen the empirical contribution.
+\paragraph{Future work.} Several extensions are natural. First, adaptive CUSUM variants that estimate the post-shift magnitude online would relax the assumption of known $\lambda_1$ (acuity weighting itself is done: Section~\ref{sec:adaptive-policy}). Second, extending the MDP formulation to include discharge decisions and stochastic service times would increase realism. Third, coupling the staffed-bed cap to an explicit nurse-rostering optimizer rather than a fixed cap-and-derate would close the staffing loop. Fourth, validation on the full MIMIC-IV-ED dataset (with ESI scores) would strengthen the empirical contribution.
 
 \appendix
 \section{Deferred Derivations}

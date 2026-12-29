@@ -38,7 +38,7 @@ class RobustPolicy(AllocationPolicy):
         q_crit = state.get("q_crit", 0)
         q_urg = state.get("q_urg", 0)
         q_rout = state.get("q_rout", 0)
-        available = max(0, self.B_max - B_occ)
+        available = max(0, min(self.B_max, state.get("B_cap", self.B_max)) - B_occ)
 
         admit_crit, admit_urg, admit_rout = _reserve_admit(
             available, self.gamma, q_crit, q_urg, q_rout
@@ -127,16 +127,26 @@ class AdaptivePolicy(AllocationPolicy):
         self.gamma = gamma
         self.delta = delta
         self.fast_window = fast_window
+        # expansion_factor / expansion_duration: LEGACY, no effect on costs.
+        # Retained for API compatibility; the binding post-detection lever is
+        # routine diversion (should_divert), not reservation expansion --
+        # Sec. 8.3 shows reservation-only expansion gives 0% gain under
+        # saturation. Do not tune expansion_factor expecting effect.
         self.expansion_factor = expansion_factor
         self.expansion_duration = expansion_duration
         self.expansion_remaining = 0
         # Optional CUSUM pre-processing flags (default OFF: behavior unchanged).
         # deseasonalize: divide observed counts by the diurnal seasonal factor
         #   1 + A*sin(2*pi*t/24 + phase) before the CUSUM update, so the
-        #   detector sees de-seasonalized counts as the theory assumes.
-        # weighted_cusum: scale arrivals by w_i/w_bar (per-observation weights
-        #   passed via update(..., arrival_weights=...)) so composition shifts
-        #   (e.g. Acuity Flip) move the CUSUM even when raw counts don't.
+        #   detector sees seasonally normalized observations.
+        # weighted_cusum: scale hourly counts by mean_acuity_weight/w_bar so
+        #   composition shifts (e.g. Acuity Flip) move the CUSUM even when
+        #   raw counts don't. EDEnvironment feeds the per-bin mean acuity
+        #   weight via update(..., arrival_weights=[mean_w]); the effective
+        #   observation is count * mean_w/w_bar, whose null expectation is
+        #   still lambda (E[w] = w_bar under the base mix), but these
+        #   observations are not Poisson. Risk-adjusted CUSUM analogue:
+        #   Roy et al. (2020). OFF by default (behavior unchanged).
         # weight_baseline (w_bar) defaults to E[w] under the base acuity mix
         #   0.1*100 + 0.3*10 + 0.6*1 = 13.6, keeping E[weighted count] = lambda
         #   under the null mix.
@@ -150,12 +160,21 @@ class AdaptivePolicy(AllocationPolicy):
         self.divert_cost = divert_cost
         self.n_diverted = 0
 
+        # CUSUM reference: lambda_1 = lambda_0 + 2*delta sets the LLR drift
+        # E_1[Y] = D_KL(lambda_0+2d || lambda_0) > 0, i.e. a minimum
+        # detectable shift of 2*delta with KL separation ~2*delta^2/lambda_0
+        # (Lemma 1 quadratic approx). Theory states delta_min; code passes
+        # delta and doubles so the detector is tuned strictly inside the
+        # promised separation (conservative: faster detection, bounded ARL0
+        # cost). Post-trigger reset re-anchors lambda_0 at the MLE and keeps
+        # the same 2*delta separation (CUSUMModule.reset).
         self.cusum = CUSUMModule(
             lambda_0=lambda_adv,
             lambda_1=lambda_adv + 2.0 * delta,
             threshold=threshold,
         )
         self.arrival_history: list[float] = []
+        self.cusum_trace: list[tuple[float, float]] = []
         self.adaptive_mode = False
         self.trigger_times: list[float] = []
         self.surge_start_time: float | None = None
@@ -178,7 +197,7 @@ class AdaptivePolicy(AllocationPolicy):
         q_crit = state.get("q_crit", 0)
         q_urg = state.get("q_urg", 0)
         q_rout = state.get("q_rout", 0)
-        available = max(0, self.B_max - B_occ)
+        available = max(0, min(self.B_max, state.get("B_cap", self.B_max)) - B_occ)
 
         if self.adaptive_mode and self.lambda_current > self.lambda_base:
             surge_ratio = self.lambda_current / max(self.lambda_base, 1e-6)
@@ -234,7 +253,8 @@ class AdaptivePolicy(AllocationPolicy):
         self.arrival_history = self.arrival_history[-200:]
 
         for x in effective:
-            self.cusum.update(x)
+            score = self.cusum.update(x)
+            self.cusum_trace.append((current_time, score))
 
         if self.cusum.is_triggered() and not self.adaptive_mode:
             self.adaptive_mode = True
@@ -251,6 +271,11 @@ class AdaptivePolicy(AllocationPolicy):
                 recent = self.arrival_history[-self.fast_window:]
                 if len(recent) > 0:
                     new_est = float(np.mean(recent))
+                    # Reversion: |est - base| < 0.5/hr absolute (5% at
+                    # lambda_base=10; rescale if base differs by >2x).
+                    # EWMA 0.7/0.3 is smoothing only -- no proof role; the
+                    # theorems bound one-shot detection + MLE, reversion
+                    # affects only post-surge cost attribution.
                     if abs(new_est - self.lambda_base) < 0.5:
                         self.adaptive_mode = False
                         self.lambda_current = self.lambda_base

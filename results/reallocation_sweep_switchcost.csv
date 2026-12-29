@@ -1,0 +1,7 @@
+switch_cost,sudden_fixed_unmet,sudden_fixed_cost,sudden_periodic_unmet,sudden_periodic_cost,sudden_change_triggered_unmet,sudden_change_triggered_cost,sudden_oracle_unmet,sudden_oracle_cost,sudden_ct_minus_fixed,sudden_ct_wins,spike_fixed_unmet,spike_fixed_cost,spike_periodic_unmet,spike_periodic_cost,spike_change_triggered_unmet,spike_change_triggered_cost,spike_oracle_unmet,spike_oracle_cost,spike_ct_minus_fixed,spike_ct_wins
+0,368.0,1773.97,240.46,1208.1,235.79,1191.56,219.83,1107.83,-132.21,True,244.42,1196.93,273.0,1268.15,252.25,1192.75,244.42,1196.93,7.83,False
+5,368.0,1773.97,240.46,1308.1,235.79,1234.27,219.83,1142.83,-132.21,True,244.42,1196.93,273.0,1399.61,252.25,1262.54,244.42,1196.93,7.83,False
+15,368.0,1773.97,240.46,1508.1,235.79,1319.69,219.83,1212.83,-132.21,True,244.42,1196.93,273.0,1662.52,252.25,1402.12,244.42,1196.93,7.83,False
+30,368.0,1773.97,240.46,1808.1,235.79,1447.81,368.0,1773.97,-132.21,True,244.42,1196.93,273.0,2056.9,252.25,1611.5,244.42,1196.93,7.83,False
+50,368.0,1773.97,240.46,2208.1,235.79,1618.65,368.0,1773.97,-132.21,True,244.42,1196.93,273.0,2582.73,252.25,1890.66,244.42,1196.93,7.83,False
+80,368.0,1773.97,240.46,2808.1,235.79,1874.9,368.0,1773.97,-132.21,True,244.42,1196.93,273.0,3371.48,252.25,2309.41,244.42,1196.93,7.83,False

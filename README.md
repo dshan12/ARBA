@@ -1,17 +1,20 @@
 # ARBA: Adaptive-Regret Bed Allocation
 
-**A CUSUM-triggered robust optimization framework for non-stationary healthcare resource allocation**
+ARBA compares two ways to respond to changing emergency department demand:
+diverting routine arrivals during a surge and moving a limited pool of beds
+between service lines.
 
 [![CI](https://github.com/dshan12/arba/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/dshan12/arba/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![arXiv](https://img.shields.io/badge/arXiv-coming_soon-b31b1b.svg)](https://github.com/dshan12/arba)
 
 ---
 
-## Abstract
-
-Robust optimization is a leading framework for decision-making under uncertainty, but it assumes a fixed uncertainty set over the planning horizon. This assumption fails in dynamic environments where the underlying distribution shifts abruptly. We address this limitation by coupling a Poisson Cumulative Sum (CUSUM) sequential change detector with **admission control**: once the detector confirms a surge, routine arrivals are diverted to alternate care at a fixed cost, while $\Gamma$-matched reservation handles the remaining load. The detection delay is bounded by Lorden's inequality. We state an honest two-part regret claim: the *gap* to a static robust baseline grows linearly after detection, while only the detection-plus-estimation *overhead* relative to a shift-oracle is $O(\log T)$ --- total regret versus a hindsight oracle is never sublinear. In a SimPy discrete-event simulation of a 20-bed emergency department calibrated to NHAMCS parameters (30 replications, paired tests), the adaptive policy achieves **11.8%** cumulative regret reduction for an abrupt 3x step surge, **39.2%** for a sustained gradual drift, **2.3%** for an acuity composition shift, and **0.0%** with no surge --- the detector correctly never fires, which is a specificity check rather than a failure. Detection delays (2.1h step, 5.8h drift) fall within Lorden's bound with zero false alarms in 30 baseline replications. MIMIC-IV validation shows 1.8% under real-data-calibrated acuity.
+In the ED simulation, both policies reserve beds for critical patients. The
+adaptive policy also diverts routine arrivals after an hourly CUSUM alarm.
+The [bed reallocation study](docs/reallocation_study.md) asks a different
+question: when does letting a change detector decide when to move beds improve
+on moving them every 12 hours?
 
 ---
 
@@ -39,18 +42,30 @@ $$\underbrace{C_{\max}\,\frac{h + \kappa}{D_{\text{KL}}}}_{\text{detection (Lord
 
 This bounds the *overhead* relative to an oracle that already knew the change time. Total regret versus a hindsight oracle stays **linear with a strictly smaller slope** $\rho = \Gamma_{\text{eff}}/\Gamma$ after detection, because post-detection hours still incur queueing cost.
 
-## Key Results
+## ED stress-test rerun
 
-| Scenario | Static Robust | Adaptive | Reduction | p-value |
-|----------|:------------:|:--------:|:---------:|:-------:|
-| Baseline (no surge) | 30,686 ± 5,621 | 30,686 ± 5,621 | 0.0% | identical |
-| Flash Flood (step-shift 3× surge) | 79,021 ± 5,680 | 69,692 ± 5,690 | **11.8%** | <10⁻²⁶ |
-| Creeping Crisis (gradual 2.5× drift) | 52,541 ± 14,311 | 31,951 ± 14,553 | **39.2%** | <10⁻³⁶ |
-| Acuity Flip (composition shift) | 228,913 ± 8,735 | 223,744 ± 8,706 | **2.3%** | <10⁻²⁷ |
+Thirty paired 48-hour simulations per scenario. The reduction is relative to
+the mean static robust cost. The interval is for the paired cost difference
+(static robust minus adaptive) in simulation cost units.
 
-*Cumulative regret (mean ± 95% CI, 30 replications, t-based intervals). Paired t-tests confirmed by Wilcoxon signed-rank; 30/30 replications favor adaptive in all three surge scenarios (Cohen's d_z = 7.2, 17.0, 8.1). The baseline row is a **specificity check**: with no surge the CUSUM never fires, so the two policies are provably identical — the detector is not chasing natural diurnal variation (λ₀(1±A) = 7–13).*
+| Scenario | Static robust | Adaptive | Reduction | 95% CI for savings |
+|---|---:|---:|---:|---:|
+| Baseline | 111,831 | 111,831 | 0.00% | 0 to 0 |
+| 12-hour, 3× surge (`flash_flood`) | 264,227 | 254,897 | 3.53% | 8,845 to 9,814 |
+| Sustained 2.5× surge (`creeping_crisis`) | 453,309 | 432,718 | 4.54% | 20,137 to 21,044 |
+| Volume and acuity shift (`acuity_flip`) | 837,618 | 832,450 | 0.62% | 4,931 to 5,406 |
 
-**Detection delay.** The CUSUM detects step shifts in 2.13 hours (Lorden bound: 2.93 h) and gradual drifts in 5.83 hours. Zero false alarms across all 30 baseline replications. Threshold sensitivity is mild: h = 3, 5, 8 give 12.7%, 11.3%, 9.9% on the step surge.
+No baseline run triggered an alarm. Mean delays were 2.13, 5.83, and 3.47
+hours in the three surge scenarios. Despite its name, `creeping_crisis`
+uses a sustained step increase in this runner. These are cost reductions;
+the regret values in the original manuscript use an earlier hindsight benchmark.
+See [`results/multi_rep_summary.csv`](results/multi_rep_summary.csv) for the
+per-run values.
+
+### Earlier analyses
+
+The tail-risk, long-horizon, and MIMIC-IV figures below come from separate
+analyses. They were not refreshed as part of this run.
 
 **Tail risk of the gain.** The saving is not carried by a few lucky replications. Across the same 30 paired replications, the worst fifth still saves 7,737 (Flash Flood), 18,957 (Creeping Crisis), and 4,341 (Acuity Flip) — 83–92% of the mean gain — and the saving is positive in 30/30 replications in every surge scenario (lower-tail CVaR80). The baseline saving is exactly zero. Tail estimates from 30 replications are coarse (CVaR90 averages three runs); see [`docs/regret_tail_risk.md`](docs/regret_tail_risk.md).
 
@@ -183,7 +198,7 @@ Each runner writes a `*.manifest.json` sidecar recording the git hash, UTC times
 
 - **T=48h is short.** The headline table uses T=48; a separate T=168 experiment (`run_long_horizon.py`) measures the gain curve over a week, but the growth-rate fits there are descriptive (single scenario family, autocorrelated increments), not hypothesis tests.
 - **`c_divert = 4.0` is a policy parameter, not a clinical constant.** It encodes a fast-track wait assumption. Sensitivity: reduction ranges 8.2%–11.8% across `c_divert` ∈ [2, 16].
-- **Single ED, no staffing coupling.** Beds are the only scarce resource; nurse/physician rostering is out of scope.
+- **Single ED, no rostering dynamics.** Beds are the scarce resource; nurse staffing enters only as an optional staffed-bed cap with night derate (`staff_beds`, off by default) — rostering, absenteeism, and physician constraints are out of scope.
 - **The oracle is an upper bound on V\*.** The greedy/MILP schedule is feasible, so reported regret is a lower bound on true regret and can be marginally negative (1 rep in 240).
 - **Detecting a composition shift is weak.** The CUSUM watches raw arrival counts, so the Acuity Flip scenario yields only 2.3%. An acuity-weighted detector is implemented (`weighted_cusum=True`) but off by default.
 

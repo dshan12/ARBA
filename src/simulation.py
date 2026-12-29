@@ -29,6 +29,7 @@ class SimulationRunner:
         policy_kwargs: dict | None = None,
         return_patients: bool = False,
         shadow_diversion: bool = False,
+        env_kwargs: dict | None = None,
     ):
         env = EDEnvironment(
             B_max=self.B_max,
@@ -38,6 +39,7 @@ class SimulationRunner:
             surge_duration=surge_duration,
             seed=self.seed,
             shadow_diversion=shadow_diversion,
+            **(env_kwargs or {}),
         )
 
         if scenario is not None:
@@ -99,7 +101,14 @@ class SimulationRunner:
         horizon), diverted patients pay the flat ``divert_cost``.
         """
         if not patients:
-            return {"avg_wait": 0, "max_wait": 0, "total_cost": 0}
+            return {
+                "avg_wait": 0.0,
+                "served_avg_wait": 0.0,
+                "max_wait": 0.0,
+                "p95_wait": 0.0,
+                "total_cost": 0.0,
+                "n_patients": 0,
+            }
 
         total_cost = 0.0
         waits_list = []
@@ -117,8 +126,16 @@ class SimulationRunner:
                 total_cost += ACUITY_WEIGHTS[p.acuity] * w
 
         waits = np.array(waits_list)
+        # avg_wait includes diverted patients at 0.0 by convention (matches
+        # all published tables). served_avg_wait excludes diverted + censored
+        # for interpretation; total_cost is unaffected by the choice.
+        served = np.array([
+            w for p, w in zip(patients, waits_list)
+            if not getattr(p, "diverted", False) and p.service_start is not None
+        ])
         return {
             "avg_wait": float(np.mean(waits)),
+            "served_avg_wait": float(np.mean(served)) if served.size else 0.0,
             "max_wait": float(np.max(waits)),
             "p95_wait": float(np.percentile(waits, 95)),
             "total_cost": total_cost,
@@ -212,7 +229,10 @@ def run_stress_test(
             "values": results[pt],
         }
 
-    results_dir = Path(output_dir) if output_dir is not None else Path(__file__).resolve().parent.parent / "results"
+    results_dir = (
+        Path(output_dir) if output_dir is not None
+        else Path(__file__).resolve().parent.parent / "results"
+    )
     os.makedirs(str(results_dir), exist_ok=True)
     csv_path = results_dir / f"stress_{scenario_name}.csv"
     with open(str(csv_path), "w", newline="") as f:

@@ -3,7 +3,8 @@ import numpy as np
 
 from src.patient import ACUITY_WEIGHTS, Patient
 
-_MAX_MILP_VARS = 20000
+_MAX_MILP_VARS = 3000
+_MAX_MILP_NODES = 100
 
 
 class HindsightOracle:
@@ -16,23 +17,21 @@ class HindsightOracle:
         patients: list[Patient],
         total_time: float,
     ) -> float:
-        """Return V*, the hindsight-optimal weighted-wait cost.
+        """Return a feasible hindsight benchmark for weighted-wait cost.
 
         Both ingredients below are costs of *feasible* schedules, hence each
         is an upper bound on the true optimum; we return the tighter of the
         two:
 
-        * ``_solve_milp`` -- exact optimum over start times on the
-          ``time_resolution`` grid (tighter, but only tractable for small
-          instances; raises ``RuntimeError`` when too large).
+        * ``_solve_milp`` -- best feasible schedule found over grid-aligned
+          starts within the limits (optimal on the grid if the solve completes).
         * ``_greedy_heuristic`` -- continuous-time priority schedule
           (always tractable; also covers fractional arrivals that the grid
           rounds up, e.g. a lone critical arriving at t=0.5 has greedy cost
           0 but grid-MILP cost ``w * 0.5``).
 
-        Regret ``C_pi - V*`` is therefore measured against an achievable
-        cost: V* never exceeds the cost of a schedule that could actually
-        have been run.
+        The benchmark can exceed the true optimum. The difference between
+        a policy's cost and the benchmark need not be nonnegative.
         """
         if not patients:
             return 0.0
@@ -51,6 +50,14 @@ class HindsightOracle:
         patients: list[Patient],
         total_time: float,
     ) -> float:
+        # Intentional acuity-primary order (matches paper Sec. 5.3 "sort by
+        # acuity weight descending, then arrival ascending"): np.lexsort keys
+        # are (arrival, -weight) with the LAST key primary, hence weight
+        # dominates and ties break by arrival. This is a Smith's-rule-style
+        # heuristic for weighted parallel machines with release dates -- a
+        # feasible schedule (hence an upper bound on V*), not a proven
+        # optimum. compute_optimal returns min(MILP-grid, greedy), still an
+        # upper bound; reported regret C - V* is therefore a lower bound.
         wait_weights = np.array(
             [ACUITY_WEIGHTS[p.acuity] for p in patients], dtype=float
         )
@@ -67,11 +74,10 @@ class HindsightOracle:
             w = wait_weights[idx]
             bed_idx = int(np.argmin(beds_free_until))
             start = max(p.arrival_time, beds_free_until[bed_idx])
-            wait = start - p.arrival_time
-            if wait >= total_time:
+            if start >= total_time:
                 total_cost += w * total_time
             else:
-                total_cost += w * wait
+                total_cost += w * (start - p.arrival_time)
                 beds_free_until[bed_idx] = start + p.service_time
         return float(total_cost)
 
@@ -93,15 +99,18 @@ class HindsightOracle:
         T = int(np.ceil(total_time / R))
 
         estimated_vars = sum(max(0, T - earliest_slot[i]) for i in range(n))
-        if estimated_vars > _MAX_MILP_VARS:
+        if estimated_vars + n > _MAX_MILP_VARS:
             raise RuntimeError(
-                f"MILP too large (estimated {estimated_vars} >= {_MAX_MILP_VARS})"
+                f"MILP too large (estimated {estimated_vars + n} > {_MAX_MILP_VARS})"
             )
         if estimated_vars == 0:
             raise RuntimeError("No MILP variables created")
 
         h = highspy.Highs()
         h.silent()
+        # A node budget keeps repeated solves on the same arrivals
+        # reproducible; a wall-clock cutoff can return different incumbents.
+        h.setOptionValue("mip_max_nodes", _MAX_MILP_NODES)
 
         var_map: dict[tuple[int, int], highspy.highs_var] = {}
         for i in range(n):
@@ -128,8 +137,8 @@ class HindsightOracle:
             else:
                 h.addConstr(not_served == 1)
 
-        T_checks = T + int(np.max(service_slots))
-        for k in range(T_checks):
+        # Without new starts after the horizon, occupancy can only fall.
+        for k in range(T):
             active: list[highspy.highs_var] = []
             for i in range(n):
                 t_min = max(earliest_slot[i], k - service_slots[i] + 1)
@@ -142,9 +151,13 @@ class HindsightOracle:
                 h.addConstr(sum(active) <= self.B_max)
 
         h.run()
-        if h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+        if (
+            h.getModelStatus() != highspy.HighsModelStatus.kOptimal
+            and h.getInfo().primal_solution_status
+            != highspy.SolutionStatus.kSolutionStatusFeasible
+        ):
             raise RuntimeError(
-                f"HiGHS did not find optimal solution: {h.getModelStatus()}"
+                f"HiGHS did not find a feasible schedule: {h.getModelStatus()}"
             )
 
         return h.getObjectiveValue()

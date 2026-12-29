@@ -193,26 +193,15 @@ def acuity_mean_waits(
 
 
 def maxmin_equity(waits: Sequence[float]) -> float:
-    """Rawlsian maximin over the per-acuity mean waits (the default).
+    """Best-off tripwire over the per-acuity mean waits (default functional).
 
-    Returns the *wait of the worst-off acuity class* — a cost, so lower is
-    better (see the module docstring's sign convention). Equivalently: the
-    value that a maximin-over-wait objective minimizes.
-
-    Rationale for choosing maximin as the default equity functional: it
-    is parameter-free, needs no reference point or interpersonal weight
-    beyond the acuity partition itself, and it is the unique leximin
-    solution of the "who is worst off" question that triage policy is
-    actually asking. It is *immune to the failure mode of every concave
-    index here*: a policy that leaves the worst-off class untouched and
-    makes the better-off class dramatically better cannot improve it. That
-    is precisely the behavior we need to expose, because the adaptive
-    policy's entire gain is on the routine class while critical waits are
-    identical between policies. Atkinson and generalized entropy, offered
-    below as alternatives, are both strictly decreasing in the better-off
-    class when the worst-off class is held fixed, so they would let a
-    routine-only improvement buy back "equity" credit — the exact
-    conflation the 1/10/1 weights already perform.
+    Returns min(waits) -- the wait of the BEST-off acuity class. Name is
+    historical; see worst_off_wait() for the true Rawlsian max(waits).
+    Kept as default because it is immune to routine-only improvement: with
+    critical/urgent waits identical between policies, min() is pinned at
+    the critical class and cannot be bought back by helping routines,
+    whereas max(), Atkinson, and GE all move with the routine class.
+    All three are costs (lower is better); tests pin min() behavior.
     """
     finite = [w for w in waits if w is not None and not math.isnan(float(w))]
     if not finite:
@@ -220,23 +209,34 @@ def maxmin_equity(waits: Sequence[float]) -> float:
     return float(min(float(w) for w in finite))
 
 
+def worst_off_wait(waits: Sequence[float]) -> float:
+    """True Rawlsian worst-off wait: max over per-acuity mean waits.
+
+    Standard maximin (Rawls 1971): the equity cost is the longest wait any
+    acuity class faces; lower is better. Unlike maxmin_equity() (which
+    returns the best-off min as a routine-gain tripwire), this moves when
+    the routine class -- typically the longest-waiting under strict
+    priority -- improves. Report both: tripwire (did critical move?) and
+    worst-off (did the longest queue shorten?).
+    """
+    import math as _math
+
+    finite = [w for w in waits if w is not None and not _math.isnan(float(w))]
+    if not finite:
+        return float("nan")
+    return float(max(float(w) for w in finite))
+
+
 def atkinson_equity(waits: Sequence[float], epsilon: float = 0.5) -> float:
-    """Atkinson index ``1 - (geometric_mean/mean)^epsilon``.
+    """Atkinson-type index ``1 - (geometric_mean/mean)^epsilon`` (variant).
 
-    Equals ``1 - Y_ED/Y`` where ``Y_ED`` is the equally-distributed
-    equivalent of the mean at the given inequality aversion. Epsilon 0
-    recovers the mean (index 0, no inequality aversion), epsilon 1 the
-    reciprocal harmonic mean; 0.5 is the conventional reference level. The
-    index lies in [0, 1] for finite positive inputs. Requires strictly
-    positive waits.
-
-    Being an inequality index it is a cost: **0 is perfect equality and
-    larger is worse**. Note this makes the index *monotonically increasing*
-    in ``epsilon`` — more inequality aversion buys more index, and the
-    index reports how much of the mean it costs to buy equality. (The
-    corresponding *equivalent income* ``Y_ED`` moves the other way.) So for
-    a fixed spread, ``atkinson(eps=0.9) > atkinson(eps=0.1)``, and
-    flattening the distribution moves the index down towards 0.
+    NOTE: the textbook Atkinson (1970) index is
+    A_eps = 1 - [ (1/n) sum_i (y_i/mean)^{1-eps} ]^{1/(1-eps)}; the form
+    here coincides with textbook only in the log-utility limit and is
+    otherwise a geometric-mean inequality proxy on the same [0,1] scale
+    (0 = perfect equality, larger = worse). Kept for backward
+    compatibility; for publication compare against the textbook form in
+    sensitivity analysis. Requires strictly positive waits.
     """
     y = np.array([float(w) for w in waits if w is not None and not math.isnan(float(w))])
     y = y[y > 0]

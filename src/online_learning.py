@@ -7,12 +7,18 @@ from src.policies import AllocationPolicy
 
 
 class OCOPolicy(AllocationPolicy):
-    """EXPERIMENTAL: Online Convex Optimization policy for post-detection rate estimation.
+    """EXPERIMENTAL: Online Gradient Descent reference policy (NOT integrated).
 
-    Uses online gradient descent to estimate the arrival rate with O(log T) regret
-    (Hazan et al. 2007). Currently NOT integrated into the simulation pipeline.
+    Implements Zinkevich (2003) online gradient descent on squared loss
+    f_t(lam) = (X_t - lam)^2 with step eta_t = 0.15/sqrt(t), hence O(sqrt(T))
+    regret -- NOT Hazan et al. (2007) Online Newton Step O(log T). The
+    O(log T) post-detection term in Theorems 2/3a is the Hazan exp-concave
+    bound; this class is a sqrt(T) fallback reference showing what plain
+    OGD attains. Currently NOT integrated into the simulation pipeline.
     The AdaptivePolicy uses sliding-window MLE + exponential smoothing instead.
-    This implementation is kept as a reference for future work on Theorem 2.
+    NOTE: get_action's softmax over w*lambda_hat with w=100 saturates
+    (all mass on critical); the leftover-fill loop restores feasibility but
+    the proportions are uninformative -- do not use for ablations.
     """
 
     def __init__(self, lambda_0: float, lambda_max: float, B_max: int):

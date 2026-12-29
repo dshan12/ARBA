@@ -12,6 +12,11 @@ class CUSUMModule:
         self.lambda_0 = lambda_0
         self.lambda_1 = lambda_1
         self.threshold = threshold
+        # Reference value k = (l1-l0)/log(l1/l0): the LLR zero-crossing
+        # (Y(x)=0 at x=k). Stored for diagnostics and for the classical
+        # CUSUM form S_t = max(0, S_{t-1} + X_t - k) equivalence; update()
+        # below implements the exact Poisson LLR increment directly, which
+        # equals (X_t - k)*log(l1/l0) up to the positive scale log(l1/l0).
         self.k = (self.lambda_1 - self.lambda_0) / np.log(
             self.lambda_1 / self.lambda_0
         )
