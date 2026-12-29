@@ -17,6 +17,14 @@ B_MAX = 20
 N_REPS = 30
 LAMBDA_BASE = 10.0
 
+# Keep the historical keys for saved CSVs and downstream scripts.
+SCENARIO_LABELS = {
+    "baseline": "Baseline",
+    "flash_flood": "12-hour 3x surge",
+    "creeping_crisis": "Sustained 2.5x step",
+    "acuity_flip": "2x surge, high-acuity mix",
+}
+
 SCENARIOS = {
     "baseline": {
         "surge_start": None,
@@ -298,20 +306,22 @@ def main():
             regret_mean = pol["regret"].mean()
             regret_std = pol["regret"].std()
             detect = pol["detect_delay"].mean()
+            delay = f"{detect:.1f}" if pd.notna(detect) else "---"
             latex_rows.append(
-                f"  {scenario_name} & {policy} "
+                f"  {SCENARIO_LABELS[scenario_name]} & {policy} "
                 f"& ${cost_mean:.1f} \\pm {cost_std:.1f}$ "
                 f"& ${regret_mean:.1f} \\pm {regret_std:.1f}$ "
-                f"& {detect:.1f} \\\\"
+                f"& {delay} \\\\"
             )
     latex_table = (
         "\\begin{table}[htbp]\n"
         "\\centering\n"
-        "\\caption{Multi-replication results across scenarios.}\n"
+        "\\caption{Mean $\\pm$ SD across replications. The shared hindsight "
+        "benchmark schedules beds without diversion.}\n"
         "\\label{tab:multi_rep}\n"
         "\\begin{tabular}{lcccr}\n"
         "\\toprule\n"
-        "Scenario & Policy & Total Cost & Regret & Detect Delay (h) \\\\\n"
+        "Scenario & Policy & Total Cost & Cost Minus Benchmark & Detect Delay (h) \\\\\n"
         "\\midrule\n"
         + "\n".join(latex_rows) + "\n"
         "\\bottomrule\n"

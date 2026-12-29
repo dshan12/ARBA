@@ -32,7 +32,18 @@ UTSA Honors College, Department of Mathematics and Computer Science\\
 \maketitle
 
 \begin{abstract}
-We consider the problem of allocating emergency department (ED) beds to arriving patients with varying acuity levels under non-stationary demand. Traditional robust optimization assumes a fixed uncertainty set over the planning horizon, but ED arrival rates exhibit pronounced non-stationarity: diurnal cycles, weekly seasonality, and abrupt surge events such as mass casualty incidents or infectious disease outbreaks. A static robust policy tuned for normal conditions is dangerously under-protective during surges, while one tuned for surges is wastefully conservative during normal operation. We propose an adaptive framework that couples a Poisson Cumulative Sum (CUSUM) sequential change detector with an online robust allocation policy. While a surge is confirmed, the policy applies \emph{admission control} --- diverting routine arrivals to alternate care at a fixed cost --- plus $\Gamma$-matched reservation for the remaining load; when the surge clears, it reverts to the static robust baseline. The detection delay is bounded by Lorden's inequality. The theory makes an honest two-part claim: (a) the \emph{gap} between static robust and adaptive regret grows linearly after detection (a constant per-hour margin), while (b) only the detection-plus-estimation \emph{overhead} relative to a shift-oracle is $O(\log T)$. We evaluate the framework on a SimPy discrete-event simulation of a 20-bed ED with NHAMCS-calibrated parameters across four scenarios --- baseline, step-shift surge, linear drift, and acuity composition shift --- using 30 stochastic replications each. The adaptive policy achieves 0.0--39.2\% cumulative regret reduction over a $\Gamma$-matched static robust baseline (11.8\% step-shift surge, 39.2\% gradual drift, 2.3\% acuity composition shift; 0.0\% with no surge, where the detector correctly never fires). Detection delays are well within Lorden's theoretical bound: 2.1~hours for step shifts and 5.8~hours for gradual drifts, with zero false alarms across 30 baseline replications. A MIMIC-IV validation pipeline demonstrates a smaller 1.8\% regret reduction under real-data-calibrated acuity, with detection unaffected (2.1~h). Our results establish that coupling sequential change detection with admission control provides a principled, computationally tractable approach to resource allocation under non-stationary uncertainty.
+We study emergency department bed allocation under changing demand. A Poisson
+CUSUM monitors arrivals; after an alarm, the adaptive policy diverts routine
+arrivals at a fixed modeled cost and adjusts bed reservation. We compare it
+with static robust reservation in a 20-bed SimPy model, using 30 paired
+48-hour replications per scenario. Mean total cost fell by 3.53\% during a
+12-hour $3\times$ surge, 4.54\% during a sustained $2.5\times$ step increase,
+and 0.62\% during a $2\times$ surge with a higher-acuity mix set at
+initialization. Baseline costs were identical and no baseline alarms were
+observed. The theoretical analysis separates detection and estimation overhead
+from total regret under its model assumptions. The empirical comparison uses
+realized costs because the feasible hindsight benchmark schedules beds without
+diversion and does not establish a global optimum.
 \end{abstract}
 
 \section{Introduction}
@@ -55,8 +66,12 @@ Fourth, our regret analysis is stated as a dynamic-regret bound in the non-stati
 \begin{enumerate}
 \item A novel framework combining CUSUM change detection with admission control plus $\Gamma$-matched reservation for ED bed allocation: while a surge is confirmed, routine arrivals are diverted to alternate care at a fixed cost and remaining capacity is reserved for critical and urgent patients.
 \item An honest two-part theoretical bound: the adaptive-vs-static-robust regret \emph{gap} grows linearly after detection (Theorem~2a), while only the detection-plus-estimation \emph{overhead} relative to a shift-oracle is $O(\log T)$ (Theorem~2b). We never claim sublinear total regret.
-\item Empirical evaluation of 0.0--39.2\% regret reduction across four non-stationary scenarios using 30 stochastic replications against a $\Gamma$-matched static robust baseline, with statistical significance assessed by paired tests, plus a negative-result analysis showing that reservation alone cannot improve on the static baseline under saturation (Section~\ref{sec:negative-audit}).
-\item A MILP-based hindsight oracle using HiGHS that provides tighter lower bounds than the greedy heuristic used in prior work.
+\item A paired simulation comparison against static robust reservation:
+mean total cost fell by 0.62--4.54\% across three surge scenarios and was
+unchanged at baseline. We also examine when reservation changes alone fail to
+affect admissions (Section~\ref{sec:negative-audit}).
+\item A hindsight scheduling benchmark that takes the better feasible solution
+from a greedy schedule and, for small instances, a time-indexed MILP.
 \end{enumerate}
 
 All code, experiments, and documentation are publicly available at \texttt{github.com/dshan12/arba}.
@@ -118,7 +133,10 @@ Let $V^*_T$ be the cost of a hindsight-optimal policy that knows all future arri
 R^{\pi}(T) = C^{\pi}(T) - V^*_T.
 \label{eq:regret}
 \end{equation}
-Regret is non-negative by definition; a smaller regret indicates better performance. The hindsight oracle is described in Section~\ref{sec:oracle}.
+When $V^*_T$ is the exact optimum for the same objective and action space,
+regret is nonnegative. The simulation's feasible benchmark $\widehat V_T$
+does not establish this optimum (Section~\ref{sec:oracle}). We use
+$C^{\pi}-\widehat V_T$ only as a benchmark difference.
 
 \section{Change Detection via CUSUM}
 \label{sec:cusum}
@@ -295,7 +313,7 @@ Let $M_t=\sum_{i=1}^t Y_i$ be the unreflected walk. The reflected walk satisfies
 \textit{What this means numerically.}  With $h=5.0$ (paper's calibrated value)
 and our two examples:
 $10\to12$: $\kappa\le\log1.2\cdot12\approx2.19$, $D_{\text{KL}}(12\parallel10)=0.188$,
-so delay $\le(5+2.19)/0.188\approx38.3$h (very conservative; the gradual-drift empirical mean is 5.8h).  $10\to30$: $D_{\text{KL}}(30\parallel10)=12.96$,
+so delay $\le(5+2.19)/0.188\approx38.3$h in this illustrative Poisson model.  $10\to30$: $D_{\text{KL}}(30\parallel10)=12.96$,
 $\kappa\le\log3\cdot30\approx32.96$, delay $\le(5+32.96)/12.96\approx2.9$h
 (empirical step-shift mean 2.1h).  The bound is conservative by design,
 because it is worst-case over all sample paths that could hover near $h$.
@@ -545,7 +563,7 @@ i.e., the \emph{gap grows linearly} --- the adaptive policy wins by a constant p
  + \underbrace{\rho\,C_{\max}(T-\tau)^+}_{\text{linear tail, slope }\rho C_{\max}},
 \label{eq:total-bound}
 \end{align}
-where $\rho=\Gamma_{\text{eff}}/\Gamma\le1$ (empirical regret ratios $\hat\rho$: 1.00 baseline, 0.88 flash flood, 0.61 creeping crisis, 0.98 acuity flip) and
+where $\rho=\Gamma_{\text{eff}}/\Gamma\le1$ and
 $(x)^+=\max(0,x)$.  In particular the \textit{overhead beyond an oracle that
 knew $\tau^*$} is
 $C_{\max}(h+\kappa)/D_{\text{KL}}+\frac{\lambda_1}{2}\log T=O(\log T)$ when
@@ -623,25 +641,42 @@ We evaluate four scenarios designed to test different types of non-stationarity:
 \begin{enumerate}
 \item \textbf{Baseline} ($\tau^* = \infty$): No surge. Isolates the adaptive policy's false-alarm behavior under normal diurnal variation.
 \item \textbf{Flash Flood (Step-Shift)}: At $t = 24$, $\lambda$ triples ($\times 3$) for 12 hours. Tests the CUSUM's ability to detect an abrupt, large-magnitude shift.
-\item \textbf{Creeping Crisis (Linear Drift)}: At $t = 12$, $\lambda$ increases by a factor of 2.5 over 36 hours via hourly compounding at $1\%$ per hour. Tests detection of slowly evolving shifts where no single observation is extreme.
-\item \textbf{Acuity Flip (Composition Shift)}: At $t = 24$, $\lambda$ doubles ($\times 2$) for 24 hours while the critical fraction rises from 10\% to 25\%. Tests joint detection of rate and acuity-composition changes.
+\item \textbf{Sustained step} (CSV key \texttt{creeping\_crisis}): At hour 12,
+the arrival rate increases to $2.5\times$ its diurnal baseline for 36 hours.
+There is no gradual drift in this 48-hour configuration.
+\item \textbf{Surge with a high-acuity mix} (CSV key \texttt{acuity\_flip}):
+the 25\% critical, 45\% urgent, 30\% routine mix applies from hour zero.
+At hour 24 the arrival rate doubles for 24 hours. The mix does not change
+during the run.
 \end{enumerate}
 
 \subsection{Hindsight Oracle}
 \label{sec:oracle}
 
-The oracle provides a lower bound on the optimal total cost $V^*_T$, enabling regret computation. We implement two variants:
+The benchmark $\widehat V_T$ is the lower cost of the feasible schedules
+found by two methods. Both schedule the original arrivals in the ED; neither
+offers the adaptive policy's option to divert routine patients at fixed cost.
+The benchmark is an upper bound on the optimal cost for its own scheduling
+problem and is not a lower bound on either policy's total cost.
 
-\textbf{Greedy heuristic:} Sort patients by acuity weight (descending) and arrival time (ascending), then assign each to the earliest available bed. This yields an upper bound on $V^*_T$.
+\textbf{Greedy heuristic:} Sort patients by descending acuity weight and then
+by arrival time. Assign each to the earliest available bed before the
+horizon or charge the unserved-patient penalty.
 
 \textbf{MILP formulation:} For small instances, we solve a time-indexed mixed-integer linear program:
 \begin{align}
-\min_{x_{i,t}} &\quad \sum_{i=1}^{N} w_i \sum_{t = \lceil a_i / R \rceil}^{T-1} (tR - a_i) x_{i,t} \\
-\text{s.t.} &\quad \sum_{t} x_{i,t} = 1, \quad \forall i, \\
+\min_{x,y} &\quad \sum_{i=1}^{N} w_i \left[
+  \sum_{t = \lceil a_i / R \rceil}^{H-1} (tR - a_i) x_{i,t} + T y_i \right] \\
+\text{s.t.} &\quad \sum_{t} x_{i,t} + y_i = 1, \quad \forall i, \\
 &\quad \sum_{i=1}^{N} \sum_{s = t - d_i + 1}^{t} x_{i,s} \le B_{\max}, \quad \forall t, \\
-&\quad x_{i,t} \in \{0, 1\},
+ &\quad x_{i,t},\, y_i \in \{0, 1\},
 \end{align}
-where $a_i$ is arrival time, $d_i = \lceil \text{service}_i / R\rceil$ is service duration in slots, $R$ is time resolution (default 1 hour), and $T = \lceil (\text{horizon} + \max_i \text{service}_i) / R\rceil$. We use HiGHS (open-source high-performance MILP solver) as the MILP solver with fallback to the greedy heuristic for large instances ($>20{,}000$ binary variables).
+where $a_i$ is arrival time, $d_i = \lceil \text{service}_i/R\rceil$ is service
+duration in slots, $R$ is the grid resolution (one hour by default),
+$H=\lceil T/R\rceil$, and $y_i=1$ means the patient is unserved. Start
+variables outside the allowed window are zero. We use HiGHS with a 100-node
+budget for instances with at most 3,000 binary variables. The greedy schedule
+is used when no better feasible grid schedule is found.
 
 \section{Experimental Design}
 
@@ -665,71 +700,69 @@ Arrival parameters are calibrated to synthetic NHAMCS data \cite{johnson2023mimi
 For each scenario and replication, we compute:
 \begin{itemize}
 \item Total cost $C^{\pi}$ for both robust and adaptive policies
-\item Oracle cost $V^*$ (computed once per replication, shared across policies)
-\item Regret $R^{\pi} = C^{\pi} - V^*$
+\item Shared feasible benchmark cost $\widehat V_T$ and diagnostic
+difference $C^\pi-\widehat V_T$ (legacy CSV columns \texttt{V\_star} and
+\texttt{regret})
 \item Detection delay (adaptive only): time from surge onset to first CUSUM trigger
 \end{itemize}
 
-We report mean $\pm$ 95\% confidence interval across replications. Statistical significance is assessed via paired $t$-test and Wilcoxon signed-rank test, both comparing per-replication regret pairs.
+The primary effect is the paired difference in realized costs,
+$C^{\text{robust}}-C^{\text{adapt}}$. We report its 95\% $t$ interval. The
+percentage reduction divides the mean difference by the mean robust cost.
 
-As an equity diagnostic, we additionally report acuity-stratified waits: for each scenario, policy, replication, and acuity level, \texttt{results/acuity\_waits.csv} records the mean and maximum wait alongside the number of patients included. Patients diverted to alternate care are excluded from the wait statistics and counted separately, while non-diverted patients who are never served are assigned a wait equal to the full horizon. This stratification reveals whether aggregate regret reductions come at the expense of any single acuity class.
+As an equity diagnostic, \texttt{results/acuity\_waits.csv} reports waits and
+diversions by acuity. Diverted patients are excluded from wait statistics.
+Non-diverted patients who are never served receive the full-horizon penalty.
 
 \section{Results}
 
-The tables in this section describe the original analysis. A later run of the
-repository's stress-test script reports paired total-cost savings of 3.53\%,
-4.54\%, and 0.62\% for its three surge configurations and no difference at
-baseline. Those percentages use static robust total cost as the denominator.
-The run uses a sustained step in the configuration named
-\texttt{creeping\_crisis}; the repository README gives the scenario labels and
-paired intervals for that run.
-
-\subsection{Regret Comparison}
+\subsection{Paired Total-Cost Comparison}
 
 \begin{table*}[!htbp]
 \centering
-\caption{Cumulative regret comparison (mean $\pm$ 95\% CI, 30 replications).}
+\caption{Mean realized costs and 95\% paired intervals for robust minus adaptive cost (30 pairs per scenario).}
 \label{tab:results}
 \small
 \begin{tabular}{lcccc}
 \toprule
-Scenario & Robust Regret & Adaptive Regret & Reduction & $p$-value \\
+Scenario & Robust cost & Adaptive cost & Reduction & 95\% CI for savings \\
 \midrule
-Baseline      & $30\,686 \pm 5\,621$ & $30\,686 \pm 5\,621$ & 0.0\% & n/a (identical) \\
-Flash Flood   & $79\,021 \pm 5\,680$ & $69\,692 \pm 5\,690$ & 11.8\% & $<10^{-26}$ \\
-Creeping Crisis & $52\,541 \pm 14\,311$ & $31\,951 \pm 14\,553$ & 39.2\% & $<10^{-36}$ \\
-Acuity Flip   & $228\,913 \pm 8\,735$ & $223\,744 \pm 8\,706$ & 2.3\% & $<10^{-27}$ \\
+Baseline & $111\,831$ & $111\,831$ & 0.00\% & $[0,0]$ \\
+12-hour $3\times$ surge & $264\,227$ & $254\,897$ & 3.53\% & $[8\,845,9\,814]$ \\
+Sustained $2.5\times$ step & $453\,309$ & $432\,718$ & 4.54\% & $[20\,137,21\,044]$ \\
+$2\times$ surge, high-acuity mix & $837\,618$ & $832\,450$ & 0.62\% & $[4\,931,5\,406]$ \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-Table~\ref{tab:results} presents the main results. The adaptive policy is compared against a $\Gamma$-matched static robust baseline with statistical significance assessed by paired $t$-tests, confirmed by Wilcoxon signed-rank tests. The largest percentage improvement occurs in the Creeping Crisis scenario, where the long surge window keeps admission control active for dozens of hours; the smallest occurs in Acuity Flip, where only the rate component (not the composition shift) triggers additional diversion.
-
-In the Baseline scenario (no engineered surge) both policies behave identically by construction: the CUSUM never fires, no diversion occurs, and the $\Gamma$-matched reservation reduces to the same static rule. The 0.0\% baseline gap is therefore a successful specificity check, not a failure of sensitivity --- it confirms the detector does not chase the natural diurnal rate variation ($\lambda_0(1 \pm A) = 7$--$13$ across the daily cycle).
+The adaptive policy had lower cost in all 30 pairs in each surge scenario.
+The largest relative saving was in the sustained step. No alarm fired in the
+30 baseline runs, so both policies used the same reservation rule throughout
+those runs. This does not establish a zero false-alarm probability.
 
 \subsection{Detection Delay}
 
 \begin{table}[!htbp]
 \centering
-\caption{Detection delay (mean hours). Lorden's bound is $(h + \kappa) / D_{\text{KL}}$ with $h = 5.0$ and the crude overshoot $\kappa \le \log r \cdot \lambda_1$; the creeping-crisis bound uses the minimum-shift analysis ($10 \to 12$) since drift has no single change point.}
+\caption{Observed mean detection delay from surge onset.}
 \label{tab:detect}
 \small
 \resizebox{\columnwidth}{!}{
-\begin{tabular}{lccc}
+\begin{tabular}{lc}
 \toprule
-Scenario & Mean Delay (h) & Lorden Bound & Bound / Delay \\
+Scenario & Mean delay (h) \\
 \midrule
-Flash Flood     & 2.13 & 2.93 & 1.37 \\
-Creeping Crisis & 5.83 & 38.26 & 6.56 \\
-Acuity Flip     & 3.47 & 4.89 & 1.41 \\
+12-hour $3\times$ surge & 2.13 \\
+Sustained $2.5\times$ step & 5.83 \\
+$2\times$ surge, high-acuity mix & 3.47 \\
 \bottomrule
 \end{tabular}
 }
 \end{table}
 
-Table~\ref{tab:detect} reports detection delays. The CUSUM detects step shifts rapidly (2.1h), well within Lorden's theoretical bound (2.9h); gradual drifts take longer to detect (5.8h), consistent with their smaller per-step KL divergence, and remain far inside the conservative minimum-shift bound (38.3h).
-
-Zero false alarms were recorded across all 30 baseline replications, confirming the threshold calibration ($h = 5.0$) is appropriately conservative.
+The delays in Table~\ref{tab:detect} are empirical. The hourly series has
+diurnal variation, and the implemented likelihood ratio uses a fixed reference
+shift. The stationary Poisson bounds are not directly comparable to these delays.
 
 \subsection{Negative-Result Audit: Reservation Alone Does Not Bind}
 \label{sec:negative-audit}
@@ -740,14 +773,26 @@ The reason is structural, not a calibration failure. Reservation determines \emp
 
 This is what motivates admission control. Diverting routine arrivals is the only action in this action space that reduces the offered load reaching the unit; the other actions merely reprioritize a queue that is already fully backlogged. A regime in which the policy can \emph{reduce} the load is one where the $\Gamma$ budget finally has something to bind against.
 
-Admission control is the binding lever. Diverting routine arrivals at fixed cost is the only action that actually removes load from the saturated system rather than relabeling which queued patients are served first. All headline comparisons in this paper are therefore against a $\Gamma$-matched static robust baseline, isolating the effect of CUSUM-triggered diversion plus $\Gamma$-matched reservation (0.0--39.2\% regret reduction across the four scenarios).
+The cost comparison in Table~\ref{tab:results} evaluates the combined policy:
+routine diversion at a fixed modeled cost and adaptive reservation. It does
+not identify the separate effect of each action.
 
-\paragraph{Equity implications of diversion.} Because admission control is a triage decision, its distributional consequences must be reported alongside its efficiency gain. The acuity-stratified diagnostic in \texttt{results/acuity\_waits.csv} confirms the mechanism is targeted: critical and urgent waits are \emph{identical} between policies in every scenario (e.g.\ Flash Flood: 21.8h critical, 43.2h urgent), while the routine mean wait among patients who reach a bed falls modestly (Flash Flood 46.6$\to$45.2h, Creeping Crisis 47.0$\to$43.7h, Acuity Flip 46.6$\to$45.0h) with 212/468/118 routine patients per replication diverted to alternate care at $c_{\text{divert}}=4$ cost units each ($w_{\text{rout}}\times4$h of ED wait). The efficiency gain is therefore real but its welfare distribution is a genuine policy choice rather than a free improvement: under the unit-weight routine cost, diverting a patient who would have waited 45~h for $4$ is a large win, whereas an equity-averse objective charging diverted patients their counterfactual ED wait would score the same policy near zero. We report the stratified waits so that this choice is visible and auditable, and treat the multiobjective formulation as future work.
+\paragraph{Equity implications of diversion.} Critical and urgent mean waits
+were unchanged at the reported precision. Routine mean waits among
+non-diverted arrivals (including the unserved penalty) were
+46.6$\to$45.2~h in the 12-hour surge, 47.0$\to$43.7~h in the sustained
+step, and 46.6$\to$45.0~h in the high-acuity configuration. The adaptive policy
+diverted about 212, 468, and 117 routine arrivals per run, respectively.
+The model charges $c_{\text{divert}}=4$ per diversion; it does not observe
+waiting or outcomes at the receiving service.
 
 \subsection{Long-Horizon Gain Dynamics ($T=168$)}
 \label{sec:long-horizon}
 
-The $T=48$ horizon cannot separate logarithmic overhead from asymptotic linear growth, so we test Theorem~2(a) directly at $T=168$ (one week, 20 replications, paired seeds). A useful simplification makes this clean: because both policies share one hindsight optimum $V^*(t)$ per replication, the regret gain cancels the oracle exactly,
+In a separate $T=168$ experiment (20 paired replications), the configuration
+called Creeping Crisis uses a compounded drift. It is distinct from the
+sustained step in the 48-hour experiment. For any common reference, the
+paired difference reduces to the cost difference:
 \begin{equation}
 G(t) \equiv R^{\text{robust}}(t) - R^{\text{adapt}}(t) = C^{\text{robust}}(t) - C^{\text{adapt}}(t),
 \label{eq:gain-cancels}
@@ -783,9 +828,9 @@ Over the full post-detection window a linear fit dominates a logarithmic one in 
 
 \begin{figure*}[!htbp]
 \centering
-\includegraphics[width=\textwidth]{fig_cumulative_regret.pdf}
-\caption{Cumulative regret over time at $T=48$ (mean across 30 replications, shaded $\pm95\%$ CI), one panel per scenario, with surge onset (dashed) and mean detection time (star) marked. The Baseline panel shows coincident curves, as the detector never fires there.}
-\label{fig:cumulative_regret}
+\includegraphics[width=\textwidth]{fig_cumulative_cost.pdf}
+\caption{Cumulative realized cost by arrival epoch at $T=48$ (mean across 30 replications, with approximate pointwise 95\% intervals). Each arrival's realized cost is charged to its arrival epoch. Dashed lines mark surge onset and stars mark mean detection times.}
+\label{fig:cumulative_cost}
 \end{figure*}
 
 \begin{figure*}[!htbp]
@@ -799,7 +844,7 @@ Over the full post-detection window a linear fit dominates a logarithmic one in 
 
 \begin{table}[!htbp]
 \centering
-\caption{Paired statistical tests (adaptive vs.\ robust regret, 30 pairs).}
+\caption{Paired tests of the realized cost difference, 30 pairs. Wilcoxon $p$-values use the exact signed-rank distribution.}
 \label{tab:stats}
 \small
 \resizebox{\columnwidth}{!}{
@@ -808,15 +853,16 @@ Over the full post-detection window a linear fit dominates a logarithmic one in 
 Scenario & $t$-statistic & $p$-value (paired $t$) & $p$-value (Wilcoxon) \\
 \midrule
 Baseline        & --- (identical) & --- & --- \\
-Flash Flood     & 39.41 & $<10^{-26}$ & $1.9 \times 10^{-9}$ \\
-Creeping Crisis & 92.83 & $<10^{-36}$ & $1.9 \times 10^{-9}$ \\
-Acuity Flip     & 44.50 & $<10^{-27}$ & $1.9 \times 10^{-9}$ \\
+12-hour $3\times$ surge & 39.41 & $9.70\times 10^{-27}$ & $1.86 \times 10^{-9}$ \\
+Sustained $2.5\times$ step & 92.83 & $1.94\times 10^{-37}$ & $1.86 \times 10^{-9}$ \\
+$2\times$ surge, high-acuity mix & 44.50 & $3.03\times 10^{-28}$ & $1.86 \times 10^{-9}$ \\
 \bottomrule
 \end{tabular}
 }
 \end{table}
 
-All three surge scenarios reject the null hypothesis of equal means by a wide margin (Table~\ref{tab:stats}), with 30/30 replications favoring the adaptive policy in each. The Baseline scenario is excluded because the two policies produce byte-identical trajectories, so no test statistic is defined. Effect sizes are large (Cohen's $d_z$ = 7.2, 17.0, 8.1) and survive Holm--Bonferroni correction for the family of six tests (largest adjusted $p < 10^{-8}$). The Wilcoxon signed-rank test confirms the results without normality assumptions, and Shapiro--Wilk on the paired differences gives $p > 0.5$ in all three cases.
+Both paired tests support a cost difference in each surge configuration.
+Baseline pairs had zero difference, so no test statistic is reported.
 
 \subsection{MIMIC-IV Validation}
 
@@ -824,7 +870,7 @@ To demonstrate generalizability beyond synthetic NHAMCS calibration, we repeat t
 
 \begin{table}[!htbp]
 \centering
-\caption{MIMIC-IV validation (Flash Flood, 48-hour horizon).}
+\caption{Earlier MIMIC-IV calibration run (12-hour surge, 48-hour horizon).}
 \label{tab:mimic}
 \small
 \resizebox{\columnwidth}{!}{
@@ -832,9 +878,8 @@ To demonstrate generalizability beyond synthetic NHAMCS calibration, we repeat t
 \toprule
 Metric & Robust & Adaptive \\
 \midrule
-Mean Regret & $352\,823 \pm 9\,316$ & $346\,425 \pm 9\,172$ \\
-95\% CI & $\pm 9\,316$ & $\pm 9\,172$ \\
-Reduction & \multicolumn{2}{c}{1.8\%} \\
+Mean cost minus benchmark & $352\,823 \pm 9\,316$ & $346\,425 \pm 9\,172$ \\
+Mean paired savings & \multicolumn{2}{c}{$6\,398$} \\
 Paired $t$ & \multicolumn{2}{c}{$t = 37.82$, $p < 10^{-25}$} \\
 Detection delay & --- & $2.10$ h \\
 Mean diverted / rep & 0 & $145.4$ \\
@@ -843,23 +888,48 @@ Mean diverted / rep & 0 & $145.4$ \\
 }
 \end{table}
 
-Under real-data calibration the adaptive policy retains a statistically significant but smaller advantage: 1.8\% regret reduction ($t = 37.82$, $p < 10^{-25}$, 30 replications), with a 2.1~h detection delay and 145 diverted routine patients per replication on average (Table~\ref{tab:mimic}). The reduction is an order of magnitude below the NHAMCS-calibrated gradual-drift case (39.2\%) and we report it as such: at the MIMIC acuity mix (42\% critical, 17\% urgent, 41\% routine) the routine share available for diversion is roughly a third of the flow rather than 60\%, and a 12-hour 3$\times$ spike on a 20-bed unit diverts a smaller fraction of total load. Absolute regret levels also differ from the NHAMCS case because the higher baseline critical acuity lengthens mean service time and inflates the weighted-wait objective for both policies. Detection remains essentially unchanged, confirming the detector is insensitive to the acuity mix and responds to the rate shift alone.
+The earlier calibration run had roughly 6,398 units of mean paired savings:
+the shared benchmark cancels within each pair. Total-cost percentages are
+unavailable from the archived cost-gap columns, so we do not compare the
+percentage in this auxiliary run to Table~\ref{tab:results}.
 
 The validation pipeline applies the calibrated acuity mix and diurnal shape at environment construction and runs the identical flash-flood surge as the main experiments, so that the two calibrations differ only in patient mix and not in scenario structure.
 
 \section{Discussion and Limitations}
 
-\paragraph{Interpretation of results.} The empirical results support the core hypothesis: coupling CUSUM change detection with admission control reduces regret compared to a $\Gamma$-matched static robust policy. The mechanism is intuitive --- once the detector confirms a distributional shift, the policy sheds routine load at fixed cost and re-matches its reservation to the new operating regime, rather than continuing to hedge against the original baseline. Regret reductions range from 0.0\% (no surge, a specificity check) to 39.2\% (sustained gradual drift), with 11.8\% for an abrupt 12-hour surge and 2.3\% for an acuity composition shift; even small improvements in wait-time equity are clinically significant in a healthcare context. Our fixed 100/10/1 acuity weights scalarize efficiency and equity into a single objective; following the critique of weighted-sum scalarization in healthcare scheduling \citep{sun2023equitable}, a natural future extension is a multiobjective efficiency-vs-equity formulation that traces the nondominated frontier (e.g.\ via $\epsilon$-constraint) rather than committing to one weight vector.
+\paragraph{Interpretation of results.} CUSUM-triggered admission control reduced
+modeled cost under the three surge configurations. The size of the saving
+depends on the charge assigned to diversion and the 100/10/1 acuity weights.
+The simulations do not measure clinical benefit or the burden at the receiving
+service. A multiobjective formulation could make the distributional trade-offs
+explicit \citep{sun2023equitable}.
 
-\paragraph{Oracle quality.} The hindsight oracle uses a greedy heuristic that is an upper bound on the true optimal cost, meaning our reported regret values are lower bounds on the true regret. Both policies are evaluated against the same oracle, so the \emph{relative} comparison remains valid. The MILP formulation using HiGHS provides a tighter bound for small instances but becomes computationally prohibitive for the full 30-replication experiment. Future work could employ decomposition methods or column generation to solve larger MILP instances.
+\paragraph{Benchmark quality.} In the regenerated 48-hour results, 114 of
+240 policy runs had negative $C^\pi-\widehat V_T$ (40 robust and 74 adaptive).
+The benchmark is approximate, and its action space does not include priced
+diversion. A negative difference therefore does not mean a policy beat the
+true optimum. The benchmark cancels from the paired savings, which use
+realized cost directly.
 
-\paragraph{Sublinearity.} The 48-hour horizon limits asymptotic analysis. While the empirical regret trajectories are qualitatively consistent with sublinear growth for the adaptive policy, longer experiments (168+ hours, as supported by \texttt{main.py}) would be needed to conclusively estimate the growth exponent. The theoretical bound from Lorden's inequality guarantees that detection delay is $\mathcal{O}(\log T)$ for thresholds $h = \Theta(\log T)$, but the post-detection regret scaling depends on the rate estimation accuracy and remains an open question for this specific setting.
+\paragraph{Time horizon.} The finite-horizon simulations do not identify an
+asymptotic regret rate. The longer experiment describes how realized savings
+accumulate while demand varies.
 
-\paragraph{Modeling assumptions.} Several modeling choices merit discussion. The action space excludes discharge decisions, which would affect bed availability dynamics in practice. The default CUSUM operates on raw arrival counts rather than acuity-weighted counts, which limits sensitivity to composition shifts like the Acuity Flip scenario; the acuity-weighted variant (Section~\ref{sec:adaptive-policy}) is now wired end-to-end through the simulation loop and evaluated, at the documented cost of a recalibrated (higher) threshold to hold $\text{ARL}_0$. Nurse staffing enters only as a staffed-bed cap with a night derate; rostering dynamics, absenteeism, and physician constraints are out of scope. The assumption of known post-shift magnitude $\lambda_1$ for CUSUM calibration is unrealistic in practice; adaptive CUSUM variants that estimate $\lambda_1$ online are a natural extension.
+\paragraph{Modeling assumptions.} The action space excludes discharge
+decisions. The raw-count CUSUM can respond to a rate change but not to a
+change in acuity alone. The separate acuity-weighted experiment
+(Section~\ref{sec:adaptive-policy}) does introduce a mid-run change of mix.
+Staffing is modeled as a bed cap, and post-shift rates are specified in
+advance for detector calibration.
 
 \section{Conclusion}
 
-We presented an adaptive-regret framework for ED bed allocation that combines CUSUM change detection with admission control plus $\Gamma$-matched reservation. The framework detects distribution shifts via a Poisson log-likelihood ratio CUSUM and responds by diverting routine arrivals at fixed cost while the surge is confirmed. Lorden's inequality provides a finite-sample bound on detection delay. In a SimPy ED simulation with NHAMCS-calibrated parameters, the adaptive policy achieves 0.0--39.2\% regret reduction over a $\Gamma$-matched static robust policy across four scenarios, with the largest gain under sustained gradual drift and zero gain (by design) when no surge occurs. A MIMIC-IV validation pipeline confirms a smaller 1.8\% improvement under real-data-calibrated acuity. Detection delays are well within theoretical bounds (2.1h for step shifts, 5.8h for drifts, zero false alarms).
+CUSUM-triggered admission control reduced modeled total cost by 3.53\% in a
+12-hour $3\times$ surge, 4.54\% in a sustained $2.5\times$ step, and 0.62\%
+in a $2\times$ surge with a high-acuity mix specified at initialization.
+Baseline costs were unchanged. These are paired savings in a simulation with
+a fixed diversion price; the hindsight scheduling comparison does not
+establish a regret reduction against a global optimum.
 
 \paragraph{Future work.} Several extensions are natural. First, adaptive CUSUM variants that estimate the post-shift magnitude online would relax the assumption of known $\lambda_1$ (acuity weighting itself is done: Section~\ref{sec:adaptive-policy}). Second, extending the MDP formulation to include discharge decisions and stochastic service times would increase realism. Third, coupling the staffed-bed cap to an explicit nurse-rostering optimizer rather than a fixed cap-and-derate would close the staffing loop. Fourth, validation on the full MIMIC-IV-ED dataset (with ESI scores) would strengthen the empirical contribution.
 

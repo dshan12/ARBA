@@ -1,19 +1,19 @@
 \begin{table}[htbp]
 \centering
-\caption{Multi-replication results across scenarios.}
+\caption{Mean $\pm$ SD across replications. The shared hindsight benchmark schedules beds without diversion.}
 \label{tab:multi_rep}
 \begin{tabular}{lcccr}
 \toprule
-Scenario & Policy & Total Cost & Regret & Detect Delay (h) \\
+Scenario & Policy & Total Cost & Cost Minus Benchmark & Detect Delay (h) \\
 \midrule
-  baseline & robust & $111830.7 \pm 27374.6$ & $1355.0 \pm 7971.5$ & nan \\
-  baseline & adaptive & $111830.7 \pm 27374.6$ & $1355.0 \pm 7971.5$ & nan \\
-  flash_flood & robust & $264226.6 \pm 29265.4$ & $851.0 \pm 6051.5$ & nan \\
-  flash_flood & adaptive & $254897.2 \pm 29346.0$ & $-8478.4 \pm 6141.8$ & 2.1 \\
-  creeping_crisis & robust & $453308.7 \pm 38212.9$ & $4179.8 \pm 7108.0$ & nan \\
-  creeping_crisis & adaptive & $432718.1 \pm 38202.5$ & $-16410.7 \pm 7547.3$ & 5.8 \\
-  acuity_flip & robust & $837618.3 \pm 57617.9$ & $12032.6 \pm 7512.1$ & nan \\
-  acuity_flip & adaptive & $832449.8 \pm 57589.5$ & $6864.1 \pm 7541.2$ & 3.5 \\
+  Baseline & robust & $111830.7 \pm 27374.6$ & $1355.0 \pm 7971.5$ & --- \\
+  Baseline & adaptive & $111830.7 \pm 27374.6$ & $1355.0 \pm 7971.5$ & --- \\
+  12-hour 3x surge & robust & $264226.6 \pm 29265.4$ & $851.0 \pm 6051.5$ & --- \\
+  12-hour 3x surge & adaptive & $254897.2 \pm 29346.0$ & $-8478.4 \pm 6141.8$ & 2.1 \\
+  Sustained 2.5x step & robust & $453308.7 \pm 38212.9$ & $4179.8 \pm 7108.0$ & --- \\
+  Sustained 2.5x step & adaptive & $432718.1 \pm 38202.5$ & $-16410.7 \pm 7547.3$ & 5.8 \\
+  2x surge, high-acuity mix & robust & $837618.3 \pm 57617.9$ & $12032.6 \pm 7512.1$ & --- \\
+  2x surge, high-acuity mix & adaptive & $832449.8 \pm 57589.5$ & $6864.1 \pm 7541.2$ & 3.5 \\
 \bottomrule
 \end{tabular}
 \end{table}

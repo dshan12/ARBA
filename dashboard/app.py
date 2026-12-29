@@ -19,6 +19,7 @@ import plotly.graph_objs as go
 import streamlit as st
 from scipy.stats import t as student_t
 
+from experiments.run_stress_tests import SCENARIO_LABELS
 from src.environment import EDEnvironment
 from src.oracle import HindsightOracle
 from src.patient import ACUITY_WEIGHTS, Acuity
@@ -230,7 +231,8 @@ with tab1:
         st.caption(
             f"Surge at hour {s0}. First alarm: "
             f"{f'hour {adp.trigger_times[0]:g}' if adp.trigger_times else 'none'}. "
-            f"Routine diversions: {adp.n_diverted}. The hindsight benchmark uses physical bed capacity.")
+            f"Routine diversions: {adp.n_diverted}. The hindsight benchmark schedules "
+            "physical beds and does not model diversion.")
 
         # Oracle-free cumulative gain G(t)
         hr = hourly_cost_series(pat_r, duration)
@@ -300,10 +302,19 @@ with tab1:
 
 with tab2:
     st.subheader("ED stress tests")
-    metric_choice = st.selectbox("Metric", ["total_cost", "regret", "n_patients"])
+    metric_labels = {
+        "total_cost": "Total cost",
+        "regret": "Cost minus hindsight benchmark",
+        "n_patients": "Number of arrivals",
+    }
+    metric_choice = st.selectbox("Metric", list(metric_labels), format_func=metric_labels.get)
     scenario_filter = st.multiselect(
-        "Scenarios", ["baseline", "flash_flood", "creeping_crisis", "acuity_flip"],
+        "Scenarios", list(SCENARIO_LABELS), format_func=SCENARIO_LABELS.get,
         default=["flash_flood", "creeping_crisis"])
+    st.caption("The sustained surge was a step increase. The high-acuity mix was in place from hour zero.")
+    if metric_choice == "regret":
+        st.caption("The benchmark is a feasible schedule without diversion. Negative differences "
+                   "are possible and do not measure regret against a hindsight optimum.")
     df = load_results_csv("multi_rep_summary.csv")
     if df is None:
         st.info("Run python -m experiments.run_stress_tests first.")
@@ -316,6 +327,7 @@ with tab2:
             dff = df[df["scenario"].isin(scenario_filter)] if scenario_filter else df
             grp = dff.groupby(["scenario", "policy"])[metric_choice].agg(
                 ["mean", "std", "count"]).reset_index()
+            grp["scenario"] = grp["scenario"].map(SCENARIO_LABELS)
             grp["se"] = grp["std"] / np.sqrt(grp["count"])
             grp["ci95"] = student_t.ppf(0.975, grp["count"] - 1) * grp["se"]
             fig = go.Figure()
@@ -326,7 +338,7 @@ with tab2:
                                      error_y=dict(type="data", array=sub["ci95"],
                                                   visible=True)))
             fig.update_layout(barmode="group", height=400,
-                              yaxis_title=metric_choice)
+                              yaxis_title=metric_labels[metric_choice])
             st.plotly_chart(fig, use_container_width=True)
             st.dataframe(grp, use_container_width=True)
 
@@ -336,6 +348,7 @@ with tab2:
                 if {"robust", "adaptive"} <= set(paired.columns):
                     differences = (paired["robust"] - paired["adaptive"]).dropna()
                     gains = differences.groupby(level="scenario").agg(["mean", "std", "count"])
+                    gains = gains.rename(index=SCENARIO_LABELS)
                     radius = (
                         student_t.ppf(0.975, gains["count"] - 1)
                         * gains["std"] / np.sqrt(gains["count"])

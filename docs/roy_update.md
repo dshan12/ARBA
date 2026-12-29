@@ -53,6 +53,10 @@ precedent for the acuity-weighted detector (related work + §AdaptivePolicy).
 
 ## 4. Empirical results (30 replications, paired CRN, shared oracle)
 
+This section records the October briefing and its earlier benchmark-based
+percentages. See the [current ED stress-test results](../README.md#ed-stress-test-rerun)
+for the realized-cost comparison and the scenario definitions used by that runner.
+
 | Scenario | Static | Adaptive | Δ | p |
 |---|---|---|---|---|
 | Baseline | 30,686 | 30,686 | 0.0% (specificity) | identical |

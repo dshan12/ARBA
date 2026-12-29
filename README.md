@@ -53,12 +53,13 @@ the mean static robust cost. The interval is for the paired cost difference
 | Baseline | 111,831 | 111,831 | 0.00% | 0 to 0 |
 | 12-hour, 3× surge (`flash_flood`) | 264,227 | 254,897 | 3.53% | 8,845 to 9,814 |
 | Sustained 2.5× surge (`creeping_crisis`) | 453,309 | 432,718 | 4.54% | 20,137 to 21,044 |
-| Volume and acuity shift (`acuity_flip`) | 837,618 | 832,450 | 0.62% | 4,931 to 5,406 |
+| 2× surge with high-acuity mix (`acuity_flip`) | 837,618 | 832,450 | 0.62% | 4,931 to 5,406 |
 
 No baseline run triggered an alarm. Mean delays were 2.13, 5.83, and 3.47
-hours in the three surge scenarios. Despite its name, `creeping_crisis`
-uses a sustained step increase in this runner. These are cost reductions;
-the regret values in the original manuscript use an earlier hindsight benchmark.
+hours in the three surge scenarios. `creeping_crisis` steps up at hour 12 and
+stays elevated through hour 48; it does not drift. `acuity_flip` uses a
+25% critical, 45% urgent, 30% routine mix from initialization and doubles
+the arrival rate at hour 24; it does not change the mix midway through the run.
 See [`results/multi_rep_summary.csv`](results/multi_rep_summary.csv) for the
 per-run values.
 
@@ -71,7 +72,9 @@ analyses. They were not refreshed as part of this run.
 
 **Equity check.** Diversion targets routine arrivals only, so critical and urgent waits are *identical* between policies in every scenario (e.g. 21.8h critical, 43.2h urgent under Flash Flood). Routine mean wait among served patients falls 46.6→45.2h (Flash Flood), 47.0→43.7h (Creeping Crisis); 212/468/118 routine patients per replication are diverted. Whether this is a welfare gain or a transfer of burden depends on how diverted patients are weighted — an equity-averse objective charging their counterfactual ED wait would score the same policy near zero.
 
-**Long-horizon gain dynamics (T=168, 20 reps).** The regret gain cancels the oracle exactly — both policies share one hindsight optimum per replication, so `G(t) = C_robust(t) − C_adaptive(t)` is estimated from realized costs with no oracle approximation. The per-hour margin tracks shift intensity rather than time:
+**Long-horizon gain dynamics (T=168, 20 reps).** This separate experiment
+includes a compounded drift. `G(t) = C_robust(t) − C_adaptive(t)` uses
+realized costs directly; any shared benchmark cancels within each pair.
 
 | Scenario | Segment | Gain slope (cost/h) | Gain at segment end |
 |---|---|---|---|
@@ -197,10 +200,17 @@ Each runner writes a `*.manifest.json` sidecar recording the git hash, UTC times
 ### Honest Limitations
 
 - **T=48h is short.** The headline table uses T=48; a separate T=168 experiment (`run_long_horizon.py`) measures the gain curve over a week, but the growth-rate fits there are descriptive (single scenario family, autocorrelated increments), not hypothesis tests.
-- **`c_divert = 4.0` is a policy parameter, not a clinical constant.** It encodes a fast-track wait assumption. Sensitivity: reduction ranges 8.2%–11.8% across `c_divert` ∈ [2, 16].
+- **`c_divert = 4.0` is a policy parameter, not a clinical constant.** The
+  experiment does not measure waiting or outcomes at the receiving service.
 - **Single ED, no rostering dynamics.** Beds are the scarce resource; nurse staffing enters only as an optional staffed-bed cap with night derate (`staff_beds`, off by default) — rostering, absenteeism, and physician constraints are out of scope.
-- **The oracle is an upper bound on V\*.** The greedy/MILP schedule is feasible, so reported regret is a lower bound on true regret and can be marginally negative (1 rep in 240).
-- **Detecting a composition shift is weak.** The CUSUM watches raw arrival counts, so the Acuity Flip scenario yields only 2.3%. An acuity-weighted detector is implemented (`weighted_cusum=True`) but off by default.
+- **The hindsight benchmark is a feasible approximation.** It schedules ED beds
+  without the adaptive policy's fixed-price diversion option. The legacy CSV
+  field `regret` is policy cost minus this benchmark, and is negative in
+  **114 of 240 policy runs** (40 robust and 74 adaptive). It is not regret
+  against a proven global optimum. The paired total-cost savings are unaffected.
+- **The raw-count CUSUM does not observe acuity.** The high-acuity stress test
+  changes the arrival rate while holding the mix fixed. A separate optional
+  detector (`weighted_cusum=True`) uses acuity and needs its own calibration.
 
 ### Interactive Dashboard
 
@@ -208,7 +218,8 @@ Each runner writes a `*.manifest.json` sidecar recording the git hash, UTC times
 streamlit run dashboard/app.py
 ```
 
-Opens an interactive visualization with live policy comparison, regret analysis, and parameter sensitivity.
+Opens a dashboard with live policy comparisons, paired cost results, and the
+bed reallocation study.
 
 ---
 
