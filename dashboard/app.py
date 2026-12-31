@@ -4,8 +4,7 @@ Tab 1 (ED simulation): paired-CRN robust vs adaptive run with shared-oracle
   regret, oracle-free gain G(t) = C_robust(t) - C_adaptive(t), bed occupancy,
   CUSUM statistic vs threshold, and diversion/equity readouts.
 Tab 2 (Regret Analysis): saved multi-rep CSVs with paired CIs.
-Tab 3 (Theory): Lorden delay, overhead, shedding positivity, Roy-partition
-  comparison computed live from src.theory (no hardcoded constants).
+Tab 3 (Theory): detection delay under the matched Poisson model.
 Tab 4 (Roy briefing): one-page status memo for Prof. Roy.
 Tab 5 (Reallocation): companion allocation-timing study (fixed / periodic /
   change-triggered / oracle) with a live run and the saved results.
@@ -24,12 +23,7 @@ from src.environment import EDEnvironment
 from src.oracle import HindsightOracle
 from src.patient import ACUITY_WEIGHTS, Acuity
 from src.policies import AdaptivePolicy, RobustPolicy
-from src.theory import (
-    _poisson_kl,
-    bound_adaptive_gain,
-    roy_partition_gap,
-    shed_load_gain,
-)
+from src.theory import poisson_cusum_delay_bound
 
 st.set_page_config(page_title="ARBA Dashboard", layout="wide")
 st.title("ED bed allocation")
@@ -362,37 +356,28 @@ with tab2:
                     )
 
 with tab3:
-    st.subheader("Detection and allocation bounds")
+    st.subheader("Matched Poisson detection delay")
     tc1, tc2, tc3 = st.columns(3)
     with tc1:
-        t_l0 = st.number_input("λ₀", 1.0, 30.0, 10.0, key="t_l0")
-        t_l1 = st.number_input("λ₁", 1.0, 60.0, 30.0, key="t_l1")
+        t_l0 = st.number_input("Baseline mean λ₀", 1.0, 30.0, 10.0, key="t_l0")
     with tc2:
-        t_T = st.number_input("T", 1, 336, 48, key="t_T")
-        t_h = st.number_input("h", 0.5, 20.0, 5.0, key="t_h")
+        t_l1 = st.number_input("Post-change mean λ₁", 1.0, 60.0, 30.0, key="t_l1")
     with tc3:
-        t_B = st.number_input("B_max", 1, 60, 20, key="t_B")
-        t_c = st.selectbox("Cost", ["worst", "expected"], key="t_c")
-    kl = _poisson_kl(t_l1, t_l0)
-    st.write(f"D_KL(λ₁‖λ₀) = {kl:.4f} nats")
-    g = bound_adaptive_gain(t_T, t_l1 - t_l0, t_B, t_l0, h=t_h, cost=t_c)
-    st.write(f"Lorden delay ≤ {g['delay']:.2f} h; overhead = {g['overhead']:.1f}; "
-             f"slope win = {g['slope_win']:.1f}/h (ρ = {g['rho']:.2f})")
-    s = shed_load_gain(t_l0, t_l1 / t_l0, surge_hours=12.0)
-    st.write(f"Shedding (12 h hold): N = {s['N_diverted_expected']:.0f}, "
-             f"W_min = {s['W_min_hours']:.1f} h, net ≥ {s['net_gain_lower_bound']:.0f} "
-             f"(positive iff H(m−1) > 2c/w = 8.0; here {12.0 * (t_l1 / t_l0 - 1):.1f})")
-    r = roy_partition_gap(t_T, t_B, t_l0, t_l1, h=t_h, cost=t_c)
-    st.write(f"Roy manual K=4 mismatch ≤ {r['manual_mismatch_hours']:.1f} h "
-             f"(overhead ≤ {r['manual_overhead']:.0f}) vs CUSUM overhead "
-             f"{r['cusum_overhead']:.0f} with no a priori τ*.")
+        t_h = st.number_input("Alarm threshold h", 0.5, 20.0, 5.0, key="t_h")
+    if t_l1 > t_l0:
+        delay = poisson_cusum_delay_bound(t_h, t_l0, t_l1)
+        st.write(f"Mean post-change observations to alarm: at most **{delay:.2f}**.")
+    else:
+        st.info("Choose a post-change mean above the baseline mean for this upward-shift bound.")
+    st.caption("Assumes independent Poisson counts and a detector tuned to the actual shift. "
+               "The bound does not apply directly to the diurnal simulation or to its queue costs.")
 
 with tab4:
     st.subheader("Research notes")
     st.markdown("""
 Nohadani and Roy (2017) specify the time segments in advance. In this model,
 the CUSUM alarm sets the boundary from arrivals observed during the run.
-The Theory tab compares the cost of those two ways of choosing a boundary.
+The reallocation study compares timing rules at different switching costs.
 
 The Poisson detection bound applies to the raw-count model under its stated
 assumptions. The acuity-weighted option changes the observations and needs its

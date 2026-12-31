@@ -273,9 +273,7 @@ class AdaptivePolicy(AllocationPolicy):
                     new_est = float(np.mean(recent))
                     # Reversion: |est - base| < 0.5/hr absolute (5% at
                     # lambda_base=10; rescale if base differs by >2x).
-                    # EWMA 0.7/0.3 is smoothing only -- no proof role; the
-                    # theorems bound one-shot detection + MLE, reversion
-                    # affects only post-surge cost attribution.
+                    # The rate update is an EWMA, not an online Newton step.
                     if abs(new_est - self.lambda_base) < 0.5:
                         self.adaptive_mode = False
                         self.lambda_current = self.lambda_base

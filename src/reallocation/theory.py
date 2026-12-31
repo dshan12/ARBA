@@ -1,4 +1,4 @@
-"""When does change-triggered reallocation pay? Propositions + crossovers.
+"""Steady-state comparisons for the bed reallocation study.
 
 This module makes the study's central question precise. Write
 
@@ -7,17 +7,9 @@ This module makes the study's central question precise. Write
 for the weighted expected unmet-demand rate when the offered-load vector is
 ``l`` and the split is ``x`` (units: cost/hour). Then:
 
-* **Fixed** pays the misallocation penalty ``Delta = L(x0; l(t)) - L(x*; l(t))``
-  every hour after the true load moves, forever (it never revises).
-* **Change-triggered** pays ``Delta`` only for the detection delay plus the
-  switching cost, but risks paying switching cost on false alarms.
-* **Periodic** pays switching cost on a fixed clock *whether or not* anything
-  changed, so its false-/unnecessary-adjustment cost is independent of whether
-  a shift happened.
-* **Oracle** pays the switching cost but zero detection delay.
-
-The propositions below are the honest, checkable core; the crossovers are the
-payoff, showing explicitly when the *simpler* rule wins.
+The break-even identity uses one feasible move to the optimum during a
+constant-load episode. The clock-versus-alarm comparison adds assumptions on
+lag and move frequency. Neither describes the simulator's pathwise costs.
 """
 
 from __future__ import annotations
@@ -25,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from src.reallocation.allocation import expected_lost, optimal_split
-from src.theory import _poisson_kl
+from src.theory import poisson_cusum_delay_bound
 
 # ---------------------------------------------------------------------------
 # Per-hour loss and the misallocation penalty
@@ -94,23 +86,27 @@ def fixed_vs_change_triggered(
     Fixed accumulates ``penalty_per_hour`` for every hour of the deviation it
     fails to correct: ``(shift_end - tau_star) * penalty``.
 
-    ChangeTriggered gathers the same penalty for ``delay`` hours
-    (detection + window lag) and then pays a one-off switching cost::
+    If the optimal split is reached within the episode, the triggered
+    rule gathers the same penalty for ``delay`` hours (time to completed
+    transfer) and pays a one-off switching cost::
 
         payoff = penalty * (shift_end - tau_star - delay)
                  - switch_cost * beds_moved.
 
-    The gain is positive iff the corrected window is long enough to amortize
-    the reallocation. This is the H(m-1) > 2c/w-type condition of the shedding
-    bound, restated for reallocation.
+    If the delay reaches the episode end, there is no transfer or saving.
+    This steady-state calculation omits idle charges, partial moves, an
+    estimated target that differs from the optimum, and any return move.
     """
-    fixed_loss = penalty_per_hour * max(0.0, shift_end - tau_star)
-    ct_residual = penalty_per_hour * max(0.0, delay)
-    ct_switch = switch_cost * beds_moved
+    duration = max(0.0, shift_end - tau_star)
+    lag = max(0.0, delay)
+    fixed_loss = penalty_per_hour * duration
+    ct_residual = penalty_per_hour * min(lag, duration)
+    ct_switch = switch_cost * beds_moved if lag < duration else 0.0
     ct_loss = ct_residual + ct_switch
     gain = fixed_loss - ct_loss
     horizon_needed = (
-        delay + (ct_switch / penalty_per_hour) if penalty_per_hour > 0 else np.inf
+        lag + (switch_cost * beds_moved / penalty_per_hour)
+        if penalty_per_hour > 0 else np.inf
     )
     return {
         "fixed_loss": float(fixed_loss),
@@ -133,19 +129,12 @@ def false_alarm_cost(
     horizon: float,
     misallocation_after_react: float = 0.0,
 ) -> dict:
-    """Expected cost a change-triggered policy pays when *nothing* changed.
+    """Approximate false-alarm switching cost using a long-run alarm rate.
 
-    In control, triggers arrive at rate ``1 / ARL0`` per hour, so the expected
-    number over ``horizon`` hours is ``horizon / ARL0``. Each spurious trigger
-    pays the switching cost and, if it reacts to a noisy estimate, may worsen
-    the split by ``misallocation_after_react`` per hour until the next check::
-
-        E[false-alarm cost] = (horizon / ARL0) * (switch_cost*beds_moved
-                              + misallocation_after_react * review_interval).
-
-    Periodicity trades against this: a periodic policy with period ``P`` pays
-    ``horizon / P`` revisions even under a flat demand, so it is *worse* than
-    change-triggered exactly when ``ARL0 > P``.
+    ``horizon / arl0`` approximates the count under a renewal model; it is
+    not an exact finite-horizon expectation. Each alarm is assumed to move
+    the same number of beds. The legacy ``misallocation_after_react`` argument
+    does not contribute to this switching-cost calculation.
     """
     n_false = horizon / arl0 if arl0 > 0 else np.inf
     per = switch_cost * beds_moved
@@ -170,7 +159,12 @@ def ct_vs_periodic(
     beds_moved: int,
     horizon: float,
 ) -> dict:
-    """When does change-triggered beat a simple periodic rule?
+    """Compare idealized delay and switching costs with periodic review.
+
+    This approximation assumes a common, fixed transfer size per review or
+    alarm, uniform shift phase, and a long-run alarm rate of ``1/arl0``.
+    The simulator can revisit a split without moving beds and can incur
+    occupancy-dependent delays, so the result is not a policy guarantee.
 
     Two competing costs:
 
@@ -208,19 +202,12 @@ def ct_vs_periodic(
 
 
 # ---------------------------------------------------------------------------
-# Detection-delay bound (Lorden, reused from ARBA theory)
+# Matched Poisson detection-delay bound
 # ---------------------------------------------------------------------------
 
 def detection_delay_bound(h: float, lambda_0: float, lambda_1: float) -> float:
-    """Lorden bound on the CUSUM detection delay, ``(h + kappa)/D_KL``.
-
-    ``kappa`` uses the crude overshoot ``log(lambda_1/lambda_0) * lambda_1``
-    (an upper bound; see ``src.theory``). Provided so the theory here is
-    self-contained and consistent with the ARBA detector.
-    """
-    kl = max(_poisson_kl(lambda_1, lambda_0), 1e-12)
-    kappa = np.log(lambda_1 / lambda_0) * lambda_1
-    return float((h + kappa) / kl)
+    """Matched one-sided Poisson upshift bound; not a transfer-delay bound."""
+    return poisson_cusum_delay_bound(h, lambda_0, lambda_1)
 
 
 def when_adaptation_pays(

@@ -362,6 +362,8 @@ def test_fixed_vs_change_triggered_amortization():
         penalty_per_hour=2.0, shift_end=3.0, tau_star=0.0, delay=4.0,
         switch_cost=5.0, beds_moved=2)
     assert bad["pays"] is False
+    assert bad["fixed_loss"] == bad["change_triggered_loss"] == 6.0
+    assert bad["gain"] == 0.0
 
 
 def test_when_adaptation_pays_reports_geometry():

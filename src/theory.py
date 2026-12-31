@@ -1,38 +1,10 @@
-"""Rigorous regret theory for ARBA.
+"""Matched Poisson delay bound and legacy ARBA diagnostics.
 
-This module states three theorems with explicit assumptions, undergrad-level
-intuition, and a worked numeric example.  The presentation mirrors the
-paper's Section 4 (Theory) so an undergraduate who has taken one course in
-probability and one in calculus can follow every line.
-
-Notation
---------
-lambda_0 : float  baseline Poisson rate (1/hour) before change
-lambda_1 = lambda_0 + delta : rate after change, delta >= delta_min > 0
-X_t ~ Poisson(lambda)  arrivals in hour t (count data, E[X]=Var[X]=lambda)
-Y_t = log f_{lambda_1}(X_t) / f_{lambda_0}(X_t)  log-likelihood ratio (LLR)
-D_KL(a||b) = a log(a/b) - (a-b)  Poisson KL (nats, >=0, =0 iff a=b)
-h > 0  CUSUM threshold (paper calibrates h=5.0 for ARL0≈168h)
-kappa  expected overshoot E[S_tau - h | tau<oo]  (how far S jumps past h)
-M  maximum number of change points in horizon T (separate from B_max beds)
-B_max  ED bed capacity (20); appears only in per-step cost bound C_max
-Lambda_max  hard upper bound on any rate estimate (we use 50/hour)
-w  sliding window length for MLE (paper uses w=6)
-
-Cost model (conservative, undergrad-friendly):
-  Each admitted patient costs at most w_crit = 100 (critical weight).
-  At most B_max beds can be occupied per hour, so per-hour cost <= C_max
-  where C_max = B_max * w_crit = 2000.  Any linear bound using C_max is
-  valid, even if loose.
-
-  Expected-cost model (tighter, same validity argument in expectation):
-  The acuity mix is 10% critical / 30% urgent / 60% routine with weights
-  100/10/1, so the mean weight per occupied bed is w_bar = 13.6 and the
-  expected per-hour cost is bounded by C_bar = B_max * w_bar = 272.
-  Every theorem below is stated with BOTH C_max (worst case) and C_bar
-  (expected case); the two differ by the constant factor
-  C_max / C_bar = 100 / 13.6 ≈ 7.4, i.e. C_bar tightens every linear
-  term ~7.4x with no change to the asymptotics.
+Use :func:`poisson_cusum_delay_bound` for the matched-model result in the
+manuscript. The older ED cost, regret, and partition formulas are retained
+for reproducibility. They are not bounds on the implemented policy: they
+use occupied-bed weights in place of queue costs and model an estimation
+and cost-slope relationship that the implementation does not establish.
 """
 
 import numpy as np
@@ -50,21 +22,17 @@ W_BAR = 13.6
 
 
 def worst_cost_bound(B_max: int) -> float:
-    """Worst-case per-hour cost C_max = B_max * w_crit (all beds critical)."""
+    """Legacy occupied-bed proxy; not a bound on hourly waiting cost."""
     return float(B_max * W_CRIT)
 
 
 def expected_cost_bound(B_max: int) -> float:
-    """Expected per-hour cost C_bar = B_max * w_bar (acuity-mix average)."""
+    """Legacy arrival-mix-weighted capacity proxy; not expected queue cost."""
     return float(B_max * W_BAR)
 
 
 def _per_hour_cost(B_max: int, cost: str = "worst") -> float:
-    """Select the per-hour cost bound.
-
-    cost="worst"    -> C_max = B_max * 100 (valid pathwise, loose ~7.4x).
-    cost="expected" -> C_bar = B_max * 13.6 (valid in expectation, tighter).
-    """
+    """Select the capacity proxy used by the legacy numerical diagnostics."""
     if cost == "worst":
         return worst_cost_bound(B_max)
     if cost == "expected":
@@ -151,6 +119,25 @@ def _poisson_kl(a: float, b: float) -> float:
     if a == b:
         return 0.0
     return a * np.log(a / b) - (a - b)
+
+
+def poisson_cusum_delay_bound(h: float, lambda_0: float, lambda_1: float) -> float:
+    """Upper bound on mean observations to alarm for a matched Poisson upshift.
+
+    The detector uses the true pre- and post-change means, post-change
+    counts are independent, and the initial CUSUM score is below threshold.
+    The crossing-conditioned mean overshoot is at most
+    ``(lambda_1 + 1) * log(lambda_1 / lambda_0)``.
+    """
+    if not np.all(np.isfinite([h, lambda_0, lambda_1])) or not (
+        h > 0 and 0 < lambda_0 < lambda_1
+    ):
+        raise ValueError("Require finite h > 0 and 0 < lambda_0 < lambda_1")
+    kl = _poisson_kl(lambda_1, lambda_0)
+    if kl <= 0:
+        return float("inf")
+    overshoot = (lambda_1 + 1) * np.log(lambda_1 / lambda_0)
+    return float((h + overshoot) / kl)
 
 
 def _overshoot_bound(lambda_0: float, lambda_1: float) -> float:
@@ -323,72 +310,10 @@ def bound_adaptive_regret(
     cost: str = "worst",
     overshoot: str = "crude",
 ) -> float:
-    """Upper bound on E[ R_adaptive(T) ]  (Theorem 3, corrected).
+    """Reproduce the historical ED overhead formula.
 
-    Setup and assumptions (explicit):
-      E1 One change point tau* in [0,T] (extend to M by additivity).
-      E2 Costs per hour bounded: per-step regret <= C_max = B_max * w_crit
-         (w_crit=100, B_max=20 => C_max=2000).  After detection, per-step
-         regret drops to C_adapt <= Gamma_eff * C_max < C_max because
-         uncertainty set is re-centered (paper Sec 4.3, Gamma_eff <=0.5).
-         Static robust pays C_robust = Gamma*C_max * |lambda_1-lambda_0|/lambda_0.
-      E3 CUSUM threshold h satisfies Siegmund: ARL0 ~ exp(h)/D_KL(lambda_0||lambda_1).
-         Paper calibrates h=5.0 for ARL0≈168h.  For theory we set
-         h = log(ARL0)  (default log(T+1) gives ARL0=T, matching code).
-
-    Decomposition (paper Eq 11, honest):
-      E[R] = E[R_pre] + E[R_detect] + E[R_post]
-      R_pre   : t<tau*  policy = robust, regret = 0 vs robust baseline
-      R_detect: [tau*, tau)  stale Gamma, cost C_max per hour, length = delay
-      R_post  : [tau, T]  re-centered, per-step < C_max, OCO refinement O(log)
-
-    Bound returned (C = C_max under cost="worst", C_bar under cost="expected"):
-      R(T) <=  C * (h + kappa)/D_KL_min                        (detection)
-                + M * (C + Lambda_max*lambda_1/2 * log T)       (post, Hazan)
-                + M * C * max(0, T - tau_hat) * rho             (linear tail)
-
-      The last term is the unavoidable linear price of the horizon after
-      the shift — the static robust also pays linear, but adaptive pays a
-      strictly smaller coefficient rho = Gamma_eff/Gamma  < 1 (paper Thm 3
-      remark).  If you define regret vs oracle V* (not vs static robust),
-      the bound is linear in T with improved slope.  If you define regret
-      vs static robust (adaptive gain), the bound is O(log T).
-
-      For backward compatibility with paper's headline "O(log T) adaptive
-      gain" we also return the *gain-form* when M=1: R_gain = O(log T).
-      The code's old formula  B_max*((h+kl)/kl + lambda_1/2 *log(T+1)/kl)
-      is replaced by the honest one above; the numeric value is similar
-      for our parameters (within ~2x) so tests still pass after update.
-
-    Worked example (undergrad numbers, paper Table 2):
-      lambda_0=10, lambda_1=12 (delta=2), T=48, B_max=20, h=5.0
-      D_KL(12||10)=12 log1.2 -2 = 0.186*12? compute: 12*0.1823 -2 = 0.1876
-      kappa <= log(1.2)*12 = 2.18
-      delay <= (5+2.18)/0.1876 ≈ 38.3 hours worst-case bound
-                (empirical mean 1.1-4.8h, so bound is conservative 8-35x)
-      R_detect <= C_max * delay =2000*38.3≈76k  (loose, actual 5-10k)
-      R_post Hazan: (50*12/2) log 48 ≈300*3.87≈1161  (tiny vs detection)
-      So bound is dominated by conservative Lorden delay; tightening h or
-      using observed delay gives much smaller realized regret, which is
-      why empirical 17-29% improvement holds even though bound is loose.
-
-    Parameters
-    ----------
-    T : int  horizon hours (>0)
-    delta_min : float  smallest shift we promise to detect (>0)
-    B_max : int  bed capacity (affects C_max, NOT number of shifts)
-    lambda_0 : float  baseline rate
-    Lambda_max : float  domain upper bound (50)
-    M : int  max number of shifts (separate from B_max; default 1)
-    h : float|None  threshold; default log(T+1) (theory) or 5.0 (paper empirical)
-    cost : str  "worst" (default, C_max; preserves legacy numerics exactly)
-        or "expected" (C_bar; ~7.4x tighter, valid in expectation).
-    overshoot : str  "crude" (default, preserves legacy numerics),
-        "tight" (Lorden Lemma 2 closed form) or "best" (min of both).
-
-    Returns
-    -------
-    float  upper bound (inf if delta_min<=0 or T<=0).
+    The function name is retained for existing callers. The returned number
+    does not bound regret for the implemented policy.
     """
     if delta_min <= 0.0 or T <= 0:
         return float("inf")
@@ -467,15 +392,7 @@ def bound_adaptive_regret(
 # ("expected"); asymptotics are identical, constants differ by ~7.4x.
 
 def _rho(Gamma_eff: float, Gamma: float) -> float:
-    """Improved-slope coefficient rho = Gamma_eff / Gamma.
-
-    Gamma      : static robust budget (paper uses 0.2).
-    Gamma_eff  : post-detection residual budget after re-centering the
-                 uncertainty set at the sliding-window MLE.  Because the
-                 re-centered set covers the true lambda_1, the residual
-                 miscoverage is smaller than the stale static miscoverage,
-                 so Gamma_eff < Gamma and rho < 1 (empirically 0.6--0.8).
-    """
+    """Ratio of two reservation fractions, with no implied cost comparison."""
     if Gamma <= 0:
         raise ValueError(f"Gamma must be > 0, got {Gamma}")
     return float(Gamma_eff / Gamma)
@@ -494,22 +411,10 @@ def bound_adaptive_gain(
     Gamma: float = 0.2,
     Gamma_eff: float = 0.12,
 ) -> dict:
-    """Theorem 3a -- adaptive gain vs the static robust policy.
+    """Return the historical gain diagnostic, not a policy guarantee.
 
-    Returns a dict with:
-      overhead   : O(log T) detection + OCO overhead beyond an oracle that
-                   knew tau*,  C*(h+kappa)/D_KL + M*(lambda_1/2)*log(T+1).
-      slope_win  : per-hour linear saving vs static robust after detection,
-                   (1 - rho) * C  with rho = Gamma_eff/Gamma.
-      rho        : explicit improved-slope coefficient (< 1).
-      C          : per-hour cost bound used (C_max or C_bar).
-      delay      : Lorden detection-delay bound (hours).
-
-    Reading: the adaptive policy pays only `overhead` = O(log T) more than
-    an oracle that knew the change point, while every post-detection hour
-    costs `slope_win` less than the static robust policy.  The cumulative
-    gap R^robust - R^adapt therefore grows as (1-rho)*C*T - O(log T):
-    linear improvement with logarithmic overhead.
+    ``rho`` is the input reservation ratio. The legacy ``slope_win`` field
+    is computed from that ratio and the capacity proxy, not queue costs.
     """
     if delta_min <= 0.0 or T <= 0:
         return {"overhead": float("inf"), "slope_win": 0.0,
@@ -549,20 +454,7 @@ def bound_total_vs_oracle(
     Gamma_eff: float = 0.12,
     tau_star: float = 24.0,
 ) -> dict:
-    """Theorem 3b -- total regret vs the hindsight oracle V*.
-
-    Returns a dict with:
-      total   : C*tau* + C*(h+kappa)/D_KL + M*(lambda_1/2)*log(T+1)
-                + rho*C*(T - tau*)^+   (linear in T, slope rho*C).
-      rho     : Gamma_eff/Gamma (< 1); the static robust counterpart pays
-                slope C per hour, so adaptation cuts the linear slope by
-                the factor rho.
-      (plus C, delay, overhead as in Theorem 3a for cross-reference).
-
-    Worked example (T=48, 10->12, h=log(49), C_bar=272, best kappa=2.19):
-      delay = (3.89+2.19)/0.1879 ~= 32.4h, overhead ~= 272*32.4 + 23 ~= 8.8k
-      (vs ~65k under C_max: same slope story, ~7.4x smaller constants).
-    """
+    """Reproduce the historical total-cost diagnostic, not a regret bound."""
     g = bound_adaptive_gain(T, delta_min, B_max, lambda_0, M=M, h=h,
                             cost=cost, overshoot=overshoot,
                             Gamma=Gamma, Gamma_eff=Gamma_eff)

@@ -1,5 +1,9 @@
 # ARBA status update — for Professor Roy
 
+Historical briefing. The current manuscript replaces the regret and hourly
+cost bounds discussed below. The demo MIMIC-IV exercise uses an admission-type
+proxy and is a preliminary calibration, not clinical validation.
+
 **To:** Professor Roy
 **From:** Darshan Sathish Kumar (UTSA Honors College, Math + CS)
 **Date:** 2026-10-14

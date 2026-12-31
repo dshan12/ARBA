@@ -22,25 +22,30 @@ on moving them every 12 hours?
 
 Emergency department (ED) crowding is a well-documented public health crisis with measurable consequences for patient outcomes: higher mortality, prolonged inpatient stays, increased ambulance diversion, and higher rates of patients leaving without being seen [1, 2]. At its operational core, ED crowding reflects a resource allocation problem with non-stationary demand - arrivals follow diurnal patterns, weekly seasonality, and are punctuated by shock events such as mass casualty incidents, seasonal outbreaks, or severe weather.
 
-Standard robust optimization [3] hedges against uncertainty by optimizing for worst-case realizations within a prescribed set. The limitation is fundamental: a static uncertainty set tuned for normal conditions is dangerously under-protective during surges, while one tuned for surges is wastefully conservative during normal operation. The resulting excess cost - regret - grows linearly with the post-shift horizon.
+Robust optimization [3] hedges against uncertainty within a prescribed set.
+In this setting, a fixed reservation may be a poor fit when demand changes.
+The simulations measure the cost of the fixed rule and the adaptive rule on
+the same arrival stream.
 
 ## Approach
 
 The framework consists of three components:
 
-**1. Sequential Change Detection (CUSUM)** - A Poisson log-likelihood ratio CUSUM [4, 5] monitors the arrival stream. The statistic accumulates positive evidence for a rate increase and triggers when it crosses threshold *h*. Lorden's inequality guarantees that the expected detection delay is bounded by *O(h / D_KL)*, where *D_KL* is the Kullback–Leibler divergence between pre- and post-shift distributions.
+**1. Sequential change detection.** A Poisson CUSUM monitors hourly arrivals
+and raises an alarm when the score crosses threshold *h*.
 
 **2. Admission Control (the binding lever)** - While a surge is confirmed, routine arrivals are diverted to alternate care at a fixed cost `c_divert = 4.0` (equivalent to a routine patient waiting 4 hours) instead of queueing for a bed. This is what actually removes load from a saturated ED. A $\Gamma$-robust [3] reservation heuristic runs alongside it: critical patients draw from the full pool of available beds, while urgent and routine patients are capped at the shared (non-reserved) budget.
 
-> **Why admission control and not reservation alone?** CUSUM-triggered $\Gamma$ expansion on its own yields **0%** regret reduction. Under saturation, critical queues always cover any beds freed by re-reservation, so the reservation fraction never binds: re-reservation relabels which queued patient is served first, but does not remove load. Diverting routine arrivals is the only action that actually reduces the offered load reaching a saturated unit, which is why it carries the mechanism. See paper Sec. 8.3.
+When all available beds are claimed by critical patients, changing the
+reservation does not change whom the rule admits. Diverting arrivals
+changes the load entering the queue.
 
 **3. Adaptive Switching** - Upon CUSUM detection, the policy re-estimates the arrival rate via sliding-window maximum likelihood, expands the effective robustness budget, and activates diversion. When the rate returns to baseline, diversion stops and the policy reverts to the static robust rule. The detector is fed hourly arrival counts *inside* the simulation loop, so detections causally affect subsequent admissions.
 
-The regret claim is deliberately two-part and never claims sublinear total regret:
-
-$$\underbrace{C_{\max}\,\frac{h + \kappa}{D_{\text{KL}}}}_{\text{detection (Lorden)}} + \underbrace{\frac{\lambda_1}{2}\log T}_{\text{estimation overhead}} = \mathcal{O}(\log T)$$
-
-This bounds the *overhead* relative to an oracle that already knew the change time. Total regret versus a hindsight oracle stays **linear with a strictly smaller slope** $\rho = \Gamma_{\text{eff}}/\Gamma$ after detection, because post-detection hours still incur queueing cost.
+The manuscript gives a detection-delay bound for independent Poisson counts
+and a detector tuned to the actual shift. It does not establish an
+estimation-regret rate for the sliding-window estimator or a regret slope for
+the implemented policy. Bed capacity alone cannot bound queueing cost.
 
 ## ED stress-test rerun
 
@@ -87,7 +92,11 @@ realized costs directly; any shared benchmark cancels within each pair.
 
 Admission control earns a large per-hour margin while a shift is active and gains nothing after the ED recovers — so its value is concentrated in sustained or recurring overload, which is the operational case that matters for ED planning, rather than a single transient spike.
 
-**MIMIC-IV validation.** Under parameters calibrated from real ED data (42% critical, 17% urgent, 41% routine), the adaptive policy achieves **1.8%** regret reduction (t = 37.82, p < 10⁻²⁵, 30 reps) with a 2.1h detection delay. The gain is much smaller than under NHAMCS calibration because the routine share available for diversion drops from 60% to 41% of flow. Detection itself is unaffected, confirming the detector responds to the rate shift alone.
+**Preliminary MIMIC-IV demo calibration.** The demo uses admission type as
+an acuity proxy rather than measured ESI triage scores. In the historical
+paired simulation, the adaptive policy saved about 6,398 modeled cost units
+and the mean detection delay was 2.1 hours. This checks sensitivity to an
+alternative calibration; it does not establish clinical validity.
 
 ---
 
@@ -100,7 +109,7 @@ Admission control earns a large per-hour margin while a shift is active and gain
 │   ├── oracle.py         Hindsight MILP oracle via HiGHS
 │   ├── policies.py       Robust and adaptive allocation policies
 │   ├── simulation.py     Simulation runner and stress test framework
-│   ├── theory.py         Regret bounds and sublinearity testing
+│   ├── theory.py         Poisson delay bound and historical diagnostics
 │   ├── online_learning.py    Online convex optimization policy
 │   ├── calibration.py    NHAMCS-based parameter estimation
 │   ├── patient.py        Patient data model and acuity taxonomy
@@ -115,7 +124,7 @@ Admission control earns a large per-hour margin while a shift is active and gain
 │   ├── run_calibration.py      20×15 CUSUM threshold grid
 │   ├── run_factorial.py        Parametrized factorial sensitivity sweep
 │   ├── run_long_horizon.py     T=168h regret trajectories
-│   ├── run_mimic_validation.py MIMIC-IV validation pipeline
+│   ├── run_mimic_validation.py MIMIC-IV calibration experiment
 │   ├── run_regret_cvar.py      Tail-risk (CVaR) view of the 30-rep regrets
 │   ├── power_analysis.py       Required replications for 80% power
 │   ├── make_figures.py         Paper figures (4 vector PDFs)
@@ -188,7 +197,7 @@ python -m experiments.run_factorial --gamma 0.1 0.2 0.3 --reps 10
 # T=168h long-horizon trajectories
 python -m experiments.run_long_horizon --reps 15
 
-# MIMIC-IV validation (30 reps)
+# MIMIC-IV demo calibration experiment (30 reps)
 python -m experiments.run_mimic_validation --reps 30
 
 # Paper figures (writes 4 vector PDFs into paper/)

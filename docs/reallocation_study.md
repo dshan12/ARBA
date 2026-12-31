@@ -8,6 +8,21 @@ demand.*
 > When hospital demand changes, does detecting that change before reallocating
 > beds improve performance compared with simpler allocation rules?
 
+### Relation to earlier work
+
+[Flexible bed allocations for hospital wards](https://doi.org/10.1007/s10729-016-9364-4)
+already uses Erlang loss models to study ward capacity and compares dedicated,
+pooled, and earmarked beds.
+[Efficient Short-Term Allocation and Reallocation of Patients to Floors of a
+Hospital During Demand Surges](https://doi.org/10.1287/opre.1080.0584) studies
+proactive patient transfers in anticipation of a surge.
+[Dynamic allocation of bed capacity during pandemic outbreaks](https://doi.org/10.1007/s10729-025-09747-1)
+uses stochastic lookahead and models the lead time for repurposing rooms.
+The question here is narrower: in a fixed pool of beds, what does triggering
+a review from observed arrivals buy relative to reviewing on a clock, when
+transfers cost money and occupied beds cannot move? These comparisons place
+the study in context; they do not establish priority for the question or method.
+
 Four rules are compared on identical demand realisations:
 
 | Rule | What it does |
@@ -79,25 +94,28 @@ Let `L(x; l) = Σ_k w_k · l_k · B_erlang(l_k, x_k)` (cost/hour) and let
 Δ = L(x_stale; l) − L(x*; l)  >= 0
 ```
 
-be the **misallocation penalty** per hour of holding a stale split.
-
-- **Fixed** pays `Δ` every hour after the true load moves — forever.
-- **Change-triggered** pays `Δ` only for the detection delay plus a one-off
-  switching cost; it also risks switching on **false alarms**.
-- **Periodic** pays switching cost on a fixed clock regardless of whether
-  anything changed, so its unnecessary-adjustment cost is independent of
-  whether a shift occurred.
-- **Oracle** pays switching cost but zero detection delay.
-
-The resulting amortisation condition (`src/reallocation/theory.py`):
+be the **misallocation penalty** per hour of holding a stale split. This is
+a steady-state comparison on a single constant-load episode of duration `H`.
+Suppose a policy makes one fully feasible transfer to the optimal split after
+`d` hours, with no false alarms, return move, or explicit idle-capacity charge.
+It avoids `Δ` per hour for the remaining `H − d` hours and pays `c_switch`
+per transferred bed. The break-even condition when `d < H` is:
 
 ```
 change-triggered beats fixed  <=>  Δ · (shift duration − delay) > c_switch · beds_moved
 ```
 
-and change-triggered beats periodic when the false-alarm saving
-`(horizon/period − horizon/ARL0)·c_switch·beds` exceeds the extra delay penalty.
-Each of these is implemented and unit-tested.
+If `d ≥ H`, no switch occurs within the episode and the two costs tie in
+this calculation. Here `d` is time to the completed move, not necessarily
+the alarm time. In the simulator, transfers can be partial, the estimated
+split can differ from the optimum, and total cost can also include idle
+bed-hours and a return move. The inequality is an interpretation of the
+model, not a threshold estimated by the duration sweep.
+
+The periodic comparison in `src/reallocation/theory.py` is an approximation
+under a constant transfer size, uniform shift phase, and a long-run alarm
+frequency of `1/ARL0`. A review or alarm need not move any beds, and
+`horizon/ARL0` is not an exact finite-horizon alarm count.
 
 ## Experimental design
 
@@ -109,8 +127,8 @@ Each of these is implemented and unit-tested.
   `gradual` (48 h ramp), `spike` (12 h composition spike), `volume` (pure
   volume surge, boundary).
 - **CUSUM.** Per-unit two-sided Page CUSUM tuned to a proportional shift of
-  `rel_shift = 1.0`; alarm threshold `h = 8` selected by the threshold sweep
-  below (near-zero false alarms).
+  `rel_shift = 1.0`. The main comparison uses `h = 8`; the threshold sweep
+  is exploratory and reuses seeds from the main study.
 - **Oracle.** A clairvoyant heuristic that considers the current-load optimum
   and checks its benefit against switching cost using the future demand curve.
   It does not optimize an entire sequence of moves.

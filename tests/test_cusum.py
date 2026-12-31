@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from src.cusum import CUSUMMinus, CUSUMModule, TwoSidedCUSUM
 from src.theory import (
@@ -10,10 +11,20 @@ from src.theory import (
     bound_adaptive_regret,
     bound_total_vs_oracle,
     expected_cost_bound,
+    poisson_cusum_delay_bound,
     worst_cost_bound,
 )
 
 rng = np.random.default_rng(42)
+
+
+def test_matched_poisson_delay_bound_uses_crossing_overshoot():
+    log_ratio = np.log(3)
+    assert poisson_cusum_delay_bound(5, 10, 30) == pytest.approx(
+        (5 + 31 * log_ratio) / (30 * log_ratio - 20)
+    )
+    with pytest.raises(ValueError):
+        poisson_cusum_delay_bound(5, 10, 10)
 
 
 def test_cusum_no_drift():

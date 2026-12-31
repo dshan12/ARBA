@@ -17,9 +17,8 @@
 \newtheorem{definition}[theorem]{Definition}
 \newtheorem{assumption}[theorem]{Assumption}
 
-\title{Adaptive-Regret Bed Allocation: \\
-A CUSUM-Triggered Robust Optimization Framework \\
-for Non-Stationary Healthcare Environments}
+\title{CUSUM-Triggered Admission Control for Emergency Department Beds:
+A Paired Simulation Study}
 
 \author{Darshan Sathish Kumar \\
 UTSA Honors College, Department of Mathematics and Computer Science\\
@@ -40,8 +39,8 @@ with static robust reservation in a 20-bed SimPy model, using 30 paired
 12-hour $3\times$ surge, 4.54\% during a sustained $2.5\times$ step increase,
 and 0.62\% during a $2\times$ surge with a higher-acuity mix set at
 initialization. Baseline costs were identical and no baseline alarms were
-observed. The theoretical analysis separates detection and estimation overhead
-from total regret under its model assumptions. The empirical comparison uses
+observed. We give a detection-delay bound for a matched Poisson model and
+separate it from the empirical cost comparison. The comparison uses
 realized costs because the feasible hindsight benchmark schedules beds without
 diversion and does not establish a global optimum.
 \end{abstract}
@@ -50,22 +49,35 @@ diversion and does not establish a global optimum.
 
 Emergency department crowding is a persistent public health crisis with demonstrable consequences for patient outcomes. Studies consistently document that crowding correlates with higher mortality rates, prolonged inpatient stays once admitted, increased ambulance diversion, and higher rates of patients leaving without being seen \cite{sridhar2013patient,golshani2019bed}. At its operational core, ED crowding reflects a resource allocation problem: an ED has a fixed number of beds, but patient demand --- both in volume and acuity composition --- exhibits pronounced non-stationarity. Arrivals follow diurnal patterns (peaking in late morning, troughing overnight), weekly seasonality, and are punctuated by shock events such as mass casualty incidents, seasonal influenza outbreaks, or severe weather.
 
-Robust optimization has emerged as a leading framework for decision-making under uncertainty in healthcare operations \cite{bertsimas2004price,bental2009robust,chan2016robust}. By optimizing against worst-case realizations within a prescribed uncertainty set, robust methods provide guarantees that nominal approaches lack. However, standard robust optimization assumes the uncertainty set is fixed over the planning horizon. This assumption is reasonable for stationary processes, but ED arrivals are not stationary. A static box uncertainty set centered at the average arrival rate under-protects during a surge (the true rate lies outside the set) and over-conserves during normal operation (the set is unnecessarily wide). The practical consequence is that a static robust policy incurs regret --- excess cost over a hindsight-optimal policy --- that grows linearly with the post-shift horizon.
-
-This paper addresses the fundamental limitation by answering the following question: \emph{can a robust allocation policy detect when the underlying distribution has shifted and adapt its uncertainty set accordingly, and if so, what regret improvement can be guaranteed?}
+Robust optimization offers a framework for decisions under uncertainty in
+healthcare operations \cite{bertsimas2004price,bental2009robust,chan2016robust}.
+A reservation rule set for normal demand may be a poor fit during a surge.
+We ask whether using an arrival alarm to change admission and reservation
+decisions lowers modeled cost under specified demand scenarios.
 
 \paragraph{Related work.} Our work bridges four distinct literatures. First, \citet{bertsimas2004price} introduced $\Gamma$-robustness, which interpolates between nominal and worst-case optimization via a budget-of-uncertainty parameter; \citet{bertsimas2011theory} survey the broader theory and applications. \citet{chan2016robust} applied robust optimization to ED staffing, and \citet{nohadani2017robust} extended the framework to time-dependent uncertainty sets in radiation therapy, demonstrating that uncertainty sets can be partitioned across temporal segments. Our work automates this segmentation using sequential change detection, placing the CUSUM trigger inside the adjustable robust optimization paradigm of \citet{bental2004adjustable} as a data-driven recourse rule that adapts the uncertainty set mid-horizon. Precedent for moving beyond worst-case hedging comes from \citet{sun2023equitable}, who use CVaR constraints over historical demand to control tail risk in anesthesiologist scheduling, noting that worst-case robust solutions are excessively conservative in day-to-day clinical operations while hedging only the upper tail reduces conservativeness; our CUSUM-triggered re-centering pursues the same goal adaptively rather than through a static risk measure. Distributionally robust optimization \citep{delage2010distributionally,wiesemann2014distributionally} is the natural alternative to our box-set approach; we retain box sets because they admit closed-form sequential policies, whereas moment-based ambiguity sets are far costlier to re-solve online.
 
 Second, sequential change-point detection dates to \citet{page1954continuous}, who introduced the CUSUM for quality control in manufacturing. \citet{lorden1971procedures,moustakides1986optimal} established CUSUM's optimality: among all stopping rules with a given in-control false-alarm rate, CUSUM minimizes the worst-case detection delay. \citet{lai1995sequential} and \citet{tartakovsky2014sequential} provide comprehensive surveys. Prospective CUSUM surveillance is established practice in public health and hospital monitoring \citep{sonesson2003review,unkel2012statistical}, including risk-adjusted CUSUM charts that condition the surveillance statistic on patient covariates for clinical quality monitoring \citep{roy2020riskadjusted}. Our acuity-weighted detector (Section~\ref{sec:adaptive-policy}) is the operational analogue for demand surveillance: where \citet{roy2020riskadjusted} risk-adjust by patient covariates, we weight the hourly arrival count by mean acuity severity, so a composition shift moves the statistic even when raw volume does not. These theoretical guarantees make CUSUM the natural detector for our setting.
 
-Third, the online convex optimization literature provides regret bounds for sequential decision-making. \citet{zinkevich2003online} proved $\mathcal{O}(\sqrt{T})$ regret for online gradient descent, and \citet{hazan2007logarithmic} established $\mathcal{O}(\log T)$ regret for exp-concave losses via the Online Newton Step. Our post-detection rate estimation falls into this framework. The closest work to ours is \citet{golrezaei2026online}, who study online robust resource allocation with adaptive regret in a stationary setting; our contribution is extending their framework to non-stationary environments via change detection.
+Third, \citet{zinkevich2003online} and \citet{hazan2007logarithmic} give
+regret bounds for specific online optimization algorithms. These results
+motivate comparison with online estimators, but neither algorithm is
+implemented by the policy evaluated here. \citet{golrezaei2026online} study
+online robust resource allocation with adaptive regret in a stationary setting.
 
-Fourth, our regret analysis is stated as a dynamic-regret bound in the non-stationary stochastic optimization lineage of \citet{besbes2014stochastic,besbes2015non} and \citet{hall2015online}: total regret against a hindsight oracle remains linear, and only the overhead beyond an oracle that knew the change point is logarithmic. Our simulation environment follows the discrete-event ED queueing tradition \citep{hoot2008forecasting,green2006managing}. Prediction-driven allocation that couples deep-learning demand forecasts with collaborative optimization is developed for emergency medical resources by \citet{chen2023prediction}, who show that better predictions improve both the efficiency and the fairness of the downstream allocation.
+Fourth, dynamic regret is a standard benchmark in nonstationary optimization
+\citep{besbes2014stochastic,besbes2015non,hall2015online}. Here the deployed
+queueing policy is evaluated by paired cost comparisons. The simulation follows
+the discrete-event ED queueing tradition \citep{hoot2008forecasting,green2006managing}.
 
 \paragraph{Contribution.} We make four contributions:
 \begin{enumerate}
-\item A novel framework combining CUSUM change detection with admission control plus $\Gamma$-matched reservation for ED bed allocation: while a surge is confirmed, routine arrivals are diverted to alternate care at a fixed cost and remaining capacity is reserved for critical and urgent patients.
-\item An honest two-part theoretical bound: the adaptive-vs-static-robust regret \emph{gap} grows linearly after detection (Theorem~2a), while only the detection-plus-estimation \emph{overhead} relative to a shift-oracle is $O(\log T)$ (Theorem~2b). We never claim sublinear total regret.
+\item A simulation framework combining CUSUM change detection with admission
+control and bed reservation. After an alarm, the adaptive policy diverts
+routine arrivals at a fixed modeled cost.
+\item A detection-delay bound under a matched stationary Poisson model and
+an arrival-dependent bound on finite-horizon simulated cost. Neither implies
+a regret rate for the implemented queueing policy.
 \item A paired simulation comparison against static robust reservation:
 mean total cost fell by 0.62--4.54\% across three surge scenarios and was
 unchanged at baseline. We also examine when reservation changes alone fail to
@@ -78,16 +90,21 @@ All code, experiments, and documentation are publicly available at \texttt{githu
 
 \section{Problem Formulation}
 
-We model the ED as a discrete-time Markov decision process (MDP) \cite{puterman1994markov} with finite horizon $T$. Decision epochs correspond to patient arrival events.
+We model the ED as a finite-horizon discrete-event queue. Admissions can
+occur at arrivals or service completions. The detector is updated hourly.
 
 \subsection{State Space}
 
-At time $t$, the state $s_t \in \mathcal{S}$ captures all information relevant to the allocation decision:
+At time $t$, the following variables summarize the policy inputs:
 \begin{equation}
 s_t = (B_{\text{occ}}, q_{\text{crit}}, q_{\text{urg}}, q_{\text{rout}}, \hat{\lambda}_t, S_t),
 \label{eq:state}
 \end{equation}
-where $B_{\text{occ}} \in \{0, 1, \dots, B_{\max}\}$ is the number of occupied beds, $q_i \in \mathbb{Z}_{\ge 0}$ are queue lengths for each acuity level $i \in \{\text{crit}, \text{urg}, \text{rout}\}$, $\hat{\lambda}_t$ is the current maximum-likelihood estimate of the arrival rate, and $S_t$ is the CUSUM statistic (Section~\ref{sec:cusum}). The state space is countably infinite due to unbounded queues, but in practice the finite horizon and bounded arrival rate keep it manageable.
+Here $B_{\text{occ}}$ counts occupied beds, $q_i$ counts waiting patients in
+acuity class $i$, $\hat{\lambda}_t$ is the current rate estimate, and $S_t$
+is the CUSUM score. This is not a complete Markov state: the simulator
+also tracks service completion times, and the detector maintains a window
+of recent counts.
 
 \subsection{Action Space}
 
@@ -95,7 +112,8 @@ At each decision epoch, the policy chooses how many patients of each acuity to a
 \begin{equation}
 a_t = (a_{\text{crit}}, a_{\text{urg}}, a_{\text{rout}}) \in \mathcal{A}(s_t),
 \end{equation}
-where $\sum_i a_i \le B_{\max} - B_{\text{occ}}$ and $a_i \le q_i$. The action space size is $\mathcal{O}((B_{\max})^3)$ and is enumerated explicitly.
+where $\sum_i a_i \le B_{\max} - B_{\text{occ}}$ and $a_i \le q_i$. The
+policy fills beds according to its reservation and priority rules.
 
 \subsection{Patient Acuity and Costs}
 
@@ -119,12 +137,19 @@ with $A = 0.3$, $\phi = \pi/2$ (peak at midnight, trough at noon). The surge fun
 
 \subsection{Cost and Regret}
 
-The instantaneous cost incurred by action $a$ in state $s$ is:
+Each arrival $j$ before horizon $T$ contributes one realized cost
+$c_j^\pi$ under policy $\pi$:
 \begin{equation}
-c(s, a) = \sum_{i \in \{\text{crit},\text{urg},\text{rout}\}} w_i \cdot \mathbb{E}[\text{Wait}_i \mid s, a] + P_{\text{reject}},
+c_j^\pi = \begin{cases}
+c_{\text{divert}}, & \text{diverted},\\
+w_j(b_j-a_j), & \text{served by the horizon},\\
+w_jT, & \text{otherwise}.
+\end{cases}
 \label{eq:cost}
 \end{equation}
-where $P_{\text{reject}} = w_i \cdot T$ for patients of acuity $i$ who are never served (they wait the entire horizon). The total cost of a policy $\pi$ over horizon $T$ is $C^{\pi}(T) = \sum_{t=1}^{T} c(s_t, \pi(s_t))$.
+Here $a_j$ and $b_j$ are the arrival and service start times. The unserved
+penalty uses the full horizon rather than an inferred waiting time.
+Total cost is $C^\pi(T)=\sum_{j:a_j<T} c_j^\pi$.
 
 \paragraph{Admission control (diversion).} While the adaptive policy has a confirmed surge (Section~\ref{sec:adaptive-policy}), routine arrivals are diverted to alternate care at a fixed cost $c_{\text{divert}} = 4.0$ per diverted patient instead of queueing: a diverted arrival never enters the ED queue but still counts toward the CUSUM demand bin. The fixed cost is deliberately small relative to routine queueing cost under saturation (a routine patient waiting the full horizon costs $w_{\text{rout}}\cdot T = 48$), so diversion is the binding lever that frees beds for critical and urgent patients during overload.
 
@@ -237,12 +262,11 @@ drift under $H_0$, hence frequent resets) and
 $\mathbb{E}_1[\ell(X)]=+D_{\text{KL}}(\lambda_1\parallel\lambda_0)>0$ (positive
 drift under $H_1$, so $S_t$ climbs toward $h$).
 
-\subsection{Lorden's Detection Delay Bound (Corrected)}
+\subsection{Detection Delay Under a Matched Poisson Model}
 \label{sec:lorden}
 
-We state Lorden's bound with all assumptions visible and with the overshoot
-term that the short proof sketch in most textbooks omits.  The overshoot
-$R_\tau=S_\tau-h\in[0,\max(0,Y_\tau)]$ is how far $S$ jumps past the line.
+We bound the expected delay in the matched model by analyzing the overshoot
+$S_\tau-h$ at the threshold crossing.
 
 \begin{assumption}[Change-point model for Theorem 1]
 \label{ass:change}
@@ -255,173 +279,79 @@ independent of the past.
 $h>0$, and $Y_t=\ell(X_t)$ has $\mathbb{E}_1[Y_t]=D_{\text{KL}}>0$ and
 $\mathbb{E}_1[Y_t^2]<\infty$ (true for Poisson; $\operatorname{Var}_1[Y_t]
  =\log^2(r)\,\lambda_1$).
-(A4) $\mathbb{E}_1[\tau]<\infty$ (holds under A3; Poisson has
-mgf $\mathbb{E}_1[e^{sY}]=\exp[-\!s(\lambda_1-\lambda_0)+\lambda_1(e^{s\log r}-1)]<\infty$
-for all $s$, and $\mathbb{E}_1[\tau]<\infty$ follows from positive drift plus
-$\mathbb{E}_1[Y^2]=\log^2(r)\lambda_1+D_{\text{KL}}^2<\infty$ via Gut's optional
-stopping lemma).
 \end{assumption}
 
-\textit{Remark on the NHPP vs i.i.d.}  Simulation \eqref{eq:nhpp} adds a
-deterministic diurnal term $A\sin(2\pi t/24)$ with $A=0.3$.  For theory we
-work with the de-seasonalized counts $X_t' = X_t/(1+A\sin(\cdot))$ or,
-equivalently, condition on the known phase; the residual is homogeneous
-Poisson with rate $\lambda_0$ (pre) and $\lambda_1$ (post).  The sinusoidal
-bias contributes at most $A\lambda_0\log r\le0.3\cdot10\cdot1.1\approx3.3$ to
-the LLR mean, i.e.\ a bounded additive term absorbed into $\kappa$.  All
-bounds therefore hold with $D_{\text{KL}}$ replaced by $D_{\text{KL}}\pm
-O(A\lambda_0\log r)$; the empirical detector uses raw counts, so its realized
-delay is only smaller.
+\textit{Scope.} The detector in this result uses the true pre- and
+post-change means. The diurnal simulator and a fixed reference shift that
+differs from the true shift do not satisfy these assumptions. Dividing a
+Poisson count by its seasonal factor does not produce a homogeneous Poisson
+count, so the result does not transfer by that transformation.
 
-\textit{Remark on overshoot and size-bias.}  The loose bound
-$\kappa\le\log r\cdot\lambda_1$ uses $Y_+\le\log r\cdot X$ and hence
-$\mathbb{E}[Y_+]\le\log r\cdot\lambda_1$ \textit{unconditionally}.  At the
-random time $\tau$, $Y_\tau$ is size-biased ($X$ large is more likely to
-trigger).  A tighter bound via Lorden's Lemma~2 is
-$\kappa\le\mathbb{E}[Y_+^2]/\mathbb{E}[Y]$, which for the Poisson LLR
-$Y=cX-d$ with $c=\log r$ evaluates in closed form to
-$(c^2\lambda_1+D_{\text{KL}}^2)/D_{\text{KL}}=c^2\lambda_1/D_{\text{KL}}+D_{\text{KL}}$.
-For our parameters this is $\approx1.3$--$2\times$ smaller than the crude
-$\log r\cdot\lambda_1$ on large shifts ($10\to30$: $15.75$ vs $32.96$),
-while on small shifts the crude bound already wins ($10\to12$: $2.19$ vs
-$2.31$), so code uses the elementwise minimum.  We state the crude bound for
-closed-form simplicity and note simulation shows true $\kappa\approx0.4$
-(small shifts) to $\approx9$ (large shifts).
-
-\begin{theorem}[Lorden 1971, Poisson specialization]
+\begin{theorem}[Matched Poisson CUSUM]
 \label{thm:lorden}
-Under Assumption~\ref{ass:change}, let $\kappa=\mathbb{E}_1[R_\tau]=
-\mathbb{E}_1[S_\tau-h]\ge0$ be the expected overshoot.  Then
+Under Assumption~\ref{ass:change}, let $N$ count the post-change observations
+through the alarm, conditional on no earlier alarm. For any pre-change
+history with $S_{\tau^*-1}<h$,
 
 \begin{equation}
-\mathbb{E}_1[\tau-\tau^*\mid\tau\ge\tau^*]\le
- \frac{h+\kappa}{D_{\text{KL}}(\lambda_1\parallel\lambda_0)}.
+\mathbb{E}_1[N\mid\text{pre-change history}]\le
+ \frac{h+(\lambda_1+1)\log(\lambda_1/\lambda_0)}
+ {D_{\text{KL}}(\lambda_1\parallel\lambda_0)}.
 \label{eq:lorden}
 \end{equation}
 
-In particular the crude but convenient bound $\kappa\le \log r\cdot\lambda_1$
-with $r=\lambda_1/\lambda_0$ gives
-$\mathbb{E}_1[\tau-\tau^*]\le (h+\log r\cdot\lambda_1)/D_{\text{KL}}$, and the
-even cruder $\kappa\le D_{\text{KL}}$ used in many textbooks gives the
-familiar $1+h/D_{\text{KL}}$.
 \end{theorem}
 
-\begin{proof}[Proof sketch]
-Let $M_t=\sum_{i=1}^t Y_i$ be the unreflected walk. The reflected walk satisfies $S_t=M_t-\min_{k\le t}M_k\ge M_t$, while the crossing step obeys $S_\tau\le h+Y_\tau^+$ since $S_{\tau-1}<h$. Wald's identity gives $\mathbb{E}_1[M_\tau]=D_{\text{KL}}\mathbb{E}_1[\tau]$ (valid for Poisson by the finite-mgf check in Assumption~A4), and chaining $D_{\text{KL}}\mathbb{E}_1[\tau]\le\mathbb{E}_1[S_\tau]\le h+\kappa$ yields \eqref{eq:lorden} after shifting the origin to $\tau^*$. The full seven-step derivation is given in the Appendix.
-\end{proof}
+The proof in the Appendix bounds the overshoot conditional on crossing,
+rather than substituting an unconditional increment at the stopping time.
 
-\textit{What this means numerically.}  With $h=5.0$ (paper's calibrated value)
-and our two examples:
-$10\to12$: $\kappa\le\log1.2\cdot12\approx2.19$, $D_{\text{KL}}(12\parallel10)=0.188$,
-so delay $\le(5+2.19)/0.188\approx38.3$h in this illustrative Poisson model.  $10\to30$: $D_{\text{KL}}(30\parallel10)=12.96$,
-$\kappa\le\log3\cdot30\approx32.96$, delay $\le(5+32.96)/12.96\approx2.9$h
-(empirical step-shift mean 2.1h).  The bound is conservative by design,
-because it is worst-case over all sample paths that could hover near $h$.
-
-\subsection{Siegmund's ARL and Why $h=5$ Is Not Magic}
+\subsection{In-Control Alarms}
 \label{sec:siegmund}
 
-The false-alarm rate is $\text{ARL}_0=\mathbb{E}_\infty[\tau]$ (no change ever).
-Siegmund's diffusion approximation (1985, Eq.8.33) is
+The in-control average run length, $\mathrm{ARL}_0=\mathbb E_\infty[\tau]$,
+is the expected time to the first alarm without a change. It is not the
+probability of an alarm within 48 hours. We use a fixed threshold $h=5$ in
+the stress tests and report the observed baseline alarms at that horizon.
+Those runs do not estimate $\mathrm{ARL}_0$ for the diurnal detector.
 
-\begin{equation}
-\text{ARL}_0\approx\frac{e^{h}-h-1}{D_{\text{KL}}(\lambda_0\parallel\lambda_1)}.
-\label{eq:arl0}
-\end{equation}
+\section{Admission and Reservation Policies}
 
-For $\lambda_0=10,\lambda_1=12$, $D_{\text{KL}}(10\parallel12)=
-10\log(10/12)+2\approx0.177$.  Then $h=5$ gives
-$\text{ARL}_0\approx(148.4-5-1)/0.177\approx806$ hours $\approx4.8$ weeks, far
-above our target $168$h (1 week), so $h=5$ is conservative for small shifts.
-For $\lambda_0=10,\lambda_1=30$, $D_{\text{KL}}(10\parallel30)=9.01$ and
-$h=5$ gives $\text{ARL}_0\approx15.8$h (too many false alarms if we tuned for
-the large shift).  Real calibration must compromise, so we do Monte Carlo
-binary search over $h\in[1,50]$ with 2,000 Poisson streams of length $500$.
-The paper's $h=5.0$ hits $\text{ARL}_0\approx168$h for the mixture of shifts we actually test,
-with zero false alarms across all 30 baseline replications.
+\subsection{Static Robust Reservation}
 
-\section{Robust Optimization Framework}
-
-\subsection{The Bertsimas-Sim $\Gamma$-Robustness Model}
-
-Following \citet{bertsimas2004price}, we model arrival rate uncertainty via a box uncertainty set centered at the estimated rate $\hat{\lambda}$:
-\begin{equation}
-\mathcal{U}(\hat{\lambda}, \Gamma) = \{\lambda : |\lambda - \hat{\lambda}| \le \Gamma \cdot \hat{\lambda} \},
-\label{eq:uncertainty}
-\end{equation}
-where $\Gamma \in [0, 1)$ is the robustness budget controlling the degree of conservatism. A larger $\Gamma$ produces a wider set, hedging against more severe deviations at the cost of reserving more beds for high-acuity patients.
-
-The robust admission decision solves:
-\begin{equation}
-\min_{a \in \mathcal{A}(s)} \max_{\lambda \in \mathcal{U}(\hat{\lambda}, \Gamma)} \mathbb{E}_\lambda[c(s, a) \mid s],
-\label{eq:robust-lp}
-\end{equation}
-where the inner maximization evaluates worst-case cost over the uncertainty set, and the outer minimization chooses the admission action. For our linear cost structure with priority-ordered acuity weights, the optimal solution to \eqref{eq:robust-lp} admits a closed form.
-
-\subsection{RobustPolicy: Closed-Form Allocation}
-
-The optimal solution to \eqref{eq:robust-lp} for our model reduces to a bed-reservation heuristic. Let $B_{\text{avail}} = B_{\max} - B_{\text{occ}}$ be the number of available beds. The robust policy reserves a fraction $\Gamma$ of available beds for critical patients:
+The static baseline is a bed-reservation heuristic motivated by robustness
+budgets \citep{bertsimas2004price}; it does not solve a minimax queueing
+problem. Let $b=B_{\max}-B_{\text{occ}}$ denote available beds and
+$r=\lceil\Gamma b\rceil$ the beds reserved for critical arrivals. Critical
+patients can use the whole pool. If $u$ is the number of shared beds left
+after admitting critical patients, admissions are
 \begin{align}
-a_{\text{crit}} &= \min(q_{\text{crit}}, \lceil \Gamma \cdot B_{\text{avail}} \rceil), \\
-a_{\text{urg}} &= \min(q_{\text{urg}}, B_{\text{avail}} - a_{\text{crit}} - a_{\text{rout}}), \\
-a_{\text{rout}} &= \min(q_{\text{rout}}, B_{\text{avail}} - a_{\text{crit}} - a_{\text{urg}}),
+a_{\text{crit}} &= \min(q_{\text{crit}},b),\\
+u &= b-r-\max(0,a_{\text{crit}}-r),\\
+a_{\text{urg}} &= \min(q_{\text{urg}},u),\\
+a_{\text{rout}} &= \min(q_{\text{rout}},u-a_{\text{urg}}).
 \label{eq:robust-policy}
 \end{align}
-with remaining beds allocated to urgent then routine patients. This reservation ensures capacity is available for high-acuity arrivals even when the true arrival rate is at the upper bound of $\mathcal{U}$. For $\Gamma = 0.2$, the policy reserves 20\% of available beds for critical patients.
+Unused reserved beds stay open. In the stress tests $\Gamma=0.2$.
 
 \subsection{AdaptivePolicy: CUSUM-Triggered Admission Control}
 \label{sec:adaptive-policy}
 
-The adaptive policy augments the robust policy with CUSUM-based admission control. The algorithm is as follows:
+The adaptive policy starts with the same reservation rule. At each hourly
+boundary it updates the CUSUM using all arrivals from the completed hour,
+including any diverted patients. Its likelihood reference initially compares
+$\lambda_0$ to $\lambda_0+2\delta$.
 
-\medskip
-\noindent\fbox{\parbox{\dimexpr\columnwidth-2\fboxsep-2\fboxrule\relax}{
-\small
-\textbf{Algorithm: Adaptive-Regret Bed Allocation with Diversion}
-\vspace{2mm}
+An alarm activates adaptive mode and initializes the rate estimate to the
+mean of the latest $w$ counts (or the available counts when fewer than $w$
+have arrived), floored at $0.1$. After the initial hold, each hourly update
+either exits adaptive mode when the current window mean is within $0.5$
+of baseline, or blends the previous estimate and the window mean with
+weights $0.7$ and $0.3$. The CUSUM is reset on entry and exit.
 
-\textbf{Input:} $\lambda_0$, $\lambda_1 = \lambda_0 + 2\delta$, threshold $h$, window $w$, $\Gamma = 0.2$, divert cost $c_{\text{divert}} = 4.0$ \\
-Initialize CUSUM($\lambda_0$, $\lambda_1$, $h$); \quad
-Policy $\leftarrow$ RobustPolicy($\lambda_0$, $\Gamma$); \quad
-adaptive\_mode $\leftarrow$ False
-
-\vspace{1mm}
-For each arrival epoch $t = 1, 2, \dots$:
-\begin{enumerate}
-  \item Observe arrival $X_t$ with acuity $i_t$
-  \item \textbf{Admission control:} if adaptive\_mode and $i_t = \text{routine}$:\\
-        divert to alternate care, incur $c_{\text{divert}}$, $n_{\text{diverted}} \mathrel{+}= 1$; skip queueing
-  \item $S_t \leftarrow \max(0, S_{t-1} + \ell(X_t))$
-  \item If $S_t \ge h$ and not adaptive\_mode:
-        \begin{enumerate}
-          \item adaptive\_mode $\leftarrow$ True (surge confirmed)
-          \item $\hat{\lambda}_{\text{new}} \leftarrow \frac{1}{w} \sum_{i=t-w}^{t} X_i$
-          \item $\Gamma_{\text{eff}} \leftarrow \min(0.5, \Gamma \cdot \hat{\lambda}_{\text{new}} / \lambda_0)$
-          \item CUSUM.reset($\lambda_0 = \hat{\lambda}_{\text{new}}$)
-        \end{enumerate}
-  \item If adaptive\_mode:
-        \begin{enumerate}
-          \item If expansion timer expired:
-                \begin{enumerate}
-                  \item $\hat{\lambda}_{\text{current}} \leftarrow 0.7\hat{\lambda}_{\text{current}} + 0.3 \cdot \frac{1}{w} \sum_{i=t-w}^{t} X_i$
-                  \item If $|\hat{\lambda}_{\text{current}} - \lambda_0| < \epsilon$:
-                        adaptive\_mode $\leftarrow$ False; CUSUM.reset($\lambda_0$)
-                \end{enumerate}
-        \end{enumerate}
-  \item $a_t \leftarrow \text{Policy.get\_action}(s_t)$ for queued patients
-\end{enumerate}
-}}
-\medskip
-
-When the CUSUM triggers, the policy:
-\begin{enumerate}
-\item Confirms the surge and activates \emph{admission control}: routine arrivals are diverted at fixed cost $c_{\text{divert}}$ rather than queueing for hours behind a saturated ED. Shedding the routine load (60\% of arrivals) is what frees beds for critical and urgent patients; reservation alone cannot do this because critical queues always cover freed beds in overload (see the negative-result audit in Section~\ref{sec:negative-audit}).
-\item Estimates the new arrival rate $\hat{\lambda}_{\text{new}}$ via sliding-window MLE over the last $w = 6$ observations.
-\item Matches the robustness budget to the surge: $\Gamma_{\text{eff}} = \min(0.5, \Gamma \cdot \hat{\lambda}_{\text{new}} / \lambda_0)$. If the surge is 2x baseline, reserve up to 40\% of beds; if 3x, reserve up to 50\%.
-\item Re-centers the CUSUM to detect further shifts from the new baseline.
-\end{enumerate}
-
-While in adaptive mode, the rate estimate is updated via exponential smoothing: $\hat{\lambda}_t = 0.7\hat{\lambda}_{t-1} + 0.3\bar{X}_{\text{window}}$. When the estimate returns to within $\epsilon = 0.5$ of the original baseline, the policy reverts to standard robust mode and diversion stops.
+While active, newly arriving routine patients are diverted; other arrivals
+join their acuity queues. The admission rule uses the adjusted reservation
+fraction only when the current estimate exceeds baseline. Otherwise, it
+uses the original fraction.
 
 \paragraph{Acuity-weighted detection (optional, off by default).}
 The raw CUSUM watches volume only, so a pure composition shift is invisible to it.
@@ -431,7 +361,7 @@ $\tilde{X}_t = X_t \cdot \bar{w}_t / \bar{w}_0$, where $\bar{w}_0 = 13.6$ is the
 null-mix expected weight ($0.1\cdot100 + 0.3\cdot10 + 0.6\cdot1$).
 Under a Poisson arrival model with independent acuity marks, this is a
 scaled compound Poisson sum. It preserves the null mean but not the Poisson
-law, so Theorem~1 does not directly apply. The reference weight needs to
+law, so Theorem~\ref{thm:lorden} does not directly apply. The reference weight needs to
 match the null mix, and false-alarm rates and delays for this variant should
 be assessed empirically. Risk-adjustment precedent is \citet{roy2020riskadjusted}.
 In six exploratory replications with a mid-run composition flip
@@ -443,174 +373,42 @@ in six runs. These runs do not establish equal in-control average run lengths.
 \section{Theoretical Analysis}
 \label{sec:theory}
 
-We analyze regret with all parameters named separately.  Let $M$ be the
-maximum number of change points in $[0,T]$ (here $M=1$; the $M>1$ case is
-additive).  Let $B_{\max}=20$ be bed capacity and $C_{\max}=B_{\max}\cdot
-\max_i w_i =20\cdot100=2000$ be the crude per-hour cost if every bed holds a
-critical patient for the whole hour.  Let $\Lambda_{\max}=50$/hr be a hard
-cap on any rate estimate (beyond 5$\times$ baseline, never hit in our
-experiments but needed for the math).  Intuition: $C_{\max}$ is a
-large over-estimate, so any bound using it is conservative but valid; tighter
-bounds use acuity mix $0.1/0.3/0.6$ to get $\bar w=13.6$ but we keep $100$ for
-simplicity.
+\paragraph{Finite-horizon cost.} Bed capacity bounds the number in service,
+not the number waiting. If $Q_i(t)$ is the number waiting in acuity class $i$,
+the weighted waiting charge accrues at rate $\sum_i w_iQ_i(t)$; there is no
+deterministic bound on this rate in terms of bed capacity alone.
 
-\subsection{Regret Decomposition (Honest Accounting)}
-
-Let $\tau^*$ be the true change time ($\tau^*=\infty$ means no change) and
-$\tau$ the CUSUM alarm time.  Write $R^\pi(T)=\sum_{t=1}^T c_t^\pi -V_T^*$ for
-policy $\pi$ vs the hindsight oracle (Sec.~\ref{sec:oracle}).  Then
-
-\begin{align}
-\mathbb{E}[R^{\text{adapt}}(T)]
- &=\mathbb{E}[R_{\text{pre}}(\tau^*)]
-  +\mathbb{E}[R_{\text{det}}(\tau-\tau^*)]
-  +\mathbb{E}[R_{\text{post}}(T-\tau)] .
-\label{eq:decomp}
-\end{align}
-
-We bound each piece separately and state exactly what we do \textit{not} claim.
-
-\textit{Pre-detection} ($t<\tau^*$): Adaptive = robust, so regret vs the
-oracle is the same as robust.  Relative to robust, $R_{\text{pre}}=0$.
-Absolute vs oracle: $R_{\text{pre}}\le C_{\max}\tau^*$ (crude).  If $\tau^*$
-is fixed (say $24$h), this term is constant in $T$; if $\tau^*\propto T$ it
-is linear.  We keep it explicit so the reader is not misled into thinking
-total regret is $O(\log T)$ when the horizon starts after the shift.
-
-\textit{Detection window} ($\tau^*\le t<\tau$): The policy pays $C_{\max}$
-per hour with the stale $\Gamma$ while the truth is $\lambda_1$.  Using
-Theorem~\ref{thm:lorden} with overshoot $\kappa\le\log r\cdot\lambda_1$:
-
+For the simulator's reported cost convention, let $N_i(T)$ be the number of
+arrivals of acuity $i$ before $T$. A served patient pays at most $w_iT$ for
+waiting, an unserved non-diverted patient pays $w_iT$, and a diverted patient
+pays $c_{\text{divert}}$. Thus on every realized stream,
 \begin{equation}
-\mathbb{E}[R_{\text{det}}]\le C_{\max}\,\mathbb{E}[\tau-\tau^*]
- \le C_{\max}\,\frac{h+\kappa}{D_{\text{KL}}(\lambda_1\parallel\lambda_0)} .
-\label{eq:detect-bound}
+0\le C^\pi(T)\le
+\sum_i N_i(T)\max\{w_iT,c_{\text{divert}}\}.
+\label{eq:cost-envelope}
 \end{equation}
+The bound holds for both policies and gives a finite expected cost when
+arrival counts have finite means. Because the policies share arrivals,
+the same envelope bounds the absolute paired cost difference. This bound
+does not imply a constant hourly charge or a regret growth rate.
 
-Example: $\lambda_0=10,\lambda_1=30,h=5$ gives
-$\mathbb{E}[R_{\text{det}}]\le2000\cdot2.9\approx5800$ (upper bound; realized detection is about an order of magnitude cheaper in simulation, e.g.\ flash-flood mean delay 2.1h vs the 2.9h bound).
+\paragraph{Rate estimation.} With $w$ independent observations from a
+stationary Poisson distribution of mean $\lambda_1$, a fixed window average
+has mean squared error $\lambda_1/w$. For $w=6$ and $\lambda_1=30$, its
+root mean squared error is about 2.24 arrivals per hour. That calculation
+does not describe a window selected at an alarm or one that straddles a change.
+The implemented estimator uses a sliding window and exponential smoothing.
+It does not run the Online Newton Step, so no logarithmic estimation-regret
+result for that algorithm is assigned to it.
 
-\textit{Post-detection} ($t\ge\tau$): After $\tau$, we recompute
-$\hat\lambda=\frac1w\sum_{i=t-w}^t X_i$ ($w=6$) and set
-$\Gamma_{\text{eff}}=\min(0.5,\Gamma\hat\lambda/\lambda_0)$.  We smooth
-$\hat\lambda_{t}=0.7\hat\lambda_{t-1}+0.3\bar X_{\text{window}}$ and revert
-when $|\hat\lambda_t-\lambda_0|<\epsilon=0.5$.  Two facts make this tractable:
-
-(1) \textbf{MLE variance.}  Conditioned on $\lambda_1$,
-$\mathbb{E}[(\hat\lambda-\lambda_1)^2]=\lambda_1/w$ because
-$\operatorname{Var}(\bar X)=\lambda_1/w$ for i.i.d.\ Poisson.  So with
-$w=6$ and $\lambda_1=30$, RMSE $=\sqrt{5}\approx2.24$/hr.  Chebyshev then gives
-$\Pr(|\hat\lambda-\lambda_1|\ge5)\le5/25=0.20$.
-
-(2) \textbf{Online estimation regret.}  Once we have $\hat\lambda$, the
-remaining error in choosing beds is an online convex optimization (OCO)
-problem with loss $f_t(\lambda)=(X_t-\lambda)^2/2$.  On domain
-$\Lambda=[0,\Lambda_{\max}]$ this loss is $1$-strongly convex and
-$\Lambda_{\max}$-Lipschitz, and also $\alpha$-exp-concave with
-$\alpha=1/(2\Lambda_{\max}^2)$ (Hazan et al.\ 2007, Lemma 3.1: $e^{-\alpha f}$
-concave iff $\alpha\le1/(2G^2D^2)$ with our $G=D=\Lambda_{\max}$).
-Hazan's Online Newton Step then gives
-
-\begin{equation}
-\mathbb{E}[R_{\text{post}}^{\text{oco}}(T-\tau)]
- \le \frac{1}{2\alpha}\log(T-\tau+1)
- = \Lambda_{\max}^2\log(T-\tau+1),
-\label{eq:hazan}
-\end{equation}
-and with the acuity scaling $\frac{\lambda_1}{2\Lambda_{\max}}$ the paper
-uses the convenient form $\frac{\lambda_1}{2}\log(T+1)$ (same order for our
-$\Lambda_{\max}=50$; both are $\approx30\log T$ nats).  If we instead use
-Zinkevich OGD we get $O(\sqrt{T})$, still sublinear.
-
-\textit{What we do not claim.}  The last $(T-\tau)$ hours still incur queueing cost;
-even after re-centering, per-hour cost is $\le\rho C_{\max}$ where
-$\rho=\Gamma_{\text{eff}}/\Gamma<1$ is the \textit{improved slope} vs static
-robust.  The static robust pays $\ge\Gamma|\lambda_1-\lambda_0|B_{\max}(T-\tau^*)$
-linearly (Eq.~\ref{eq:robust-regret} below).  The \textit{adaptive gain}
-$R^{\text{robust}}-R^{\text{adapt}}$ is $O(\log T)$ plus $(1-\rho)$ times the
-linear tail, i.e.\ strictly better slope but not sublinear total vs the oracle.
-We state both forms honestly.
-
-\subsection{Total Regret Bound (Corrected, with Explicit Constants)}
-
-\begin{theorem}[Adaptive gain vs static robust, $M=1$]
-\label{thm:total}
-Assume \ref{ass:change} and additionally:
-(B1) $M=1$ shift at $\tau^*$,
-(B2) per-hour cost bounded by $C_{\max}=100B_{\max}$,
-(B3) domain cap $\Lambda_{\max}=50$, window $w=6$, and the OCO
-assumptions above.
-Let $\kappa\le\log(\lambda_1/\lambda_0)\lambda_1$ and
-$D_{\text{KL}}=D_{\text{KL}}(\lambda_1\parallel\lambda_0)$.
-Then for $T>\tau$:
-
-\textbf{(a) Gain vs static robust (headline result).}
-\begin{equation}
-\mathbb{E}[R^{\text{robust}}(T)]-\mathbb{E}[R^{\text{adapt}}(T)]
-  \ge (1-\rho)\,c\,(T-\tau^*)^+
-  - C_{\max}\frac{h+\kappa}{D_{\text{KL}}}
-  - \frac{\lambda_1}{2}\log(T+1),
-\label{eq:gain-bound}
-\end{equation}
-i.e., the \emph{gap grows linearly} --- the adaptive policy wins by a constant per-hour margin $c$ after detection.
-
-\textbf{(b) Overhead vs shift-oracle (honest bound).}
-\begin{align}
-\mathbb{E}[R^{\text{adapt}}(T)] &\le
-  \underbrace{C_{\max}\tau^*}_{\text{pre (constant if $\tau^*$ fixed)}}
- + \underbrace{C_{\max}\frac{h+\kappa}{D_{\text{KL}}}}_{\text{detection (Theorem 1)}}
- + \underbrace{\frac{\lambda_1}{2}\log(T+1)}_{\text{OCO refinement \eqref{eq:hazan}}}
- + \underbrace{\rho\,C_{\max}(T-\tau)^+}_{\text{linear tail, slope }\rho C_{\max}},
-\label{eq:total-bound}
-\end{align}
-where $\rho=\Gamma_{\text{eff}}/\Gamma\le1$ and
-$(x)^+=\max(0,x)$.  In particular the \textit{overhead beyond an oracle that
-knew $\tau^*$} is
-$C_{\max}(h+\kappa)/D_{\text{KL}}+\frac{\lambda_1}{2}\log T=O(\log T)$ when
-$h=\Theta(\log\text{ARL}_0)$. Total regret vs the hindsight oracle is
-linear with improved slope $\rho C_{\max}$; we never claim sublinear total regret.
-
-The static robust pays
-
-\begin{equation}
-\mathbb{E}[R^{\text{robust}}(T)]\ge
- \Gamma\,|\lambda_1-\lambda_0|\,B_{\max}\,(T-\tau^*)^+
-\label{eq:robust-regret}
-\end{equation}
-so the ratio $\mathbb{E}[R^{\text{adapt}}]/\mathbb{E}[R^{\text{robust}}]\to\rho<1$
-as $T\to\infty$; the gap $R^{\text{robust}}-R^{\text{adapt}}$ grows as
-$(1-\rho)C_{\max}T-O(\log T)$, i.e.\ linear improvement with logarithmic overhead.
-\end{theorem}
-
-\begin{proof}[Proof sketch]
-1. Apply \eqref{eq:decomp} and bound each term as above.  Detection uses
-Theorem~\ref{thm:lorden}; post-OCO uses Hazan \eqref{eq:hazan}.  The linear
-tail follows because after $\tau$ the queue sees $\hat\lambda$ within
-$\pm\sqrt{\lambda_1/w}$ of $\lambda_1$, so the robust LP with
-$\mathcal{U}(\hat\lambda,\Gamma_{\text{eff}})$ is feasible for the true
-$\lambda_1$ and its per-hour worst-case cost is $\rho$ times the stale one.
-2. Sum the three bounds and add the trivial $M C_{\max}$ for the $w$ hours
-needed to fill the first MLE window.
-3. For $M>1$ shifts, apply the same argument to each interval and sum;
-the $O(\log T)$ term becomes $M\frac{\lambda_1}{2}\log T$.
-4. The lower bound \eqref{eq:robust-regret} is from Bertsimas-Sim: the
-uncertainty interval $[\lambda_0(1-\Gamma),\lambda_0(1+\Gamma)]$ misses
-$\lambda_1$ by $|\lambda_1-\lambda_0|-\Gamma\lambda_0$, so at least
-$\Gamma|\Delta\lambda|B_{\max}$ extra beds $\times$ hours must wait.
-\end{proof}
-
-\textit{Numeric illustration.}  Using $T=48,\lambda_0=10,\lambda_1=30,
-h=5,\Gamma=0.2,\Gamma_{\text{eff}}=0.5,\rho=0.7$:
-$C_{\max}=2000$ is a crude worst-case bound (every bed holding a critical
-patient), so we interpret effect sizes with the effective per-hour cost
-$\bar c=\bar w\cdot B_{\max}=13.6\cdot20=272$ using the acuity-mix average
-weight $\bar w=0.1\cdot100+0.3\cdot10+0.6\cdot1=13.6$; the two must never be
-mixed mid-paragraph.  Detection overhead $\le2000\cdot2.93\approx5860$,
-OCO $\le15\log49\approx58$.  The headline $O(\log T)$ describes the
-\textit{detection-plus-OCO overhead} in Theorem~2(b); total regret vs the
-oracle remains linear but with strictly smaller slope (Theorem~2a), exactly
-the slope-ratio pattern Table~\ref{tab:results} reports
-(1.00 baseline by construction, 0.88 / 0.61 / 0.98 across the three surge scenarios).
+\paragraph{Reservation and realized gain.} The policy sets the reservation
+fraction to $\min(0.5,\Gamma\hat\lambda/\lambda_0)$ when active and above its
+baseline estimate. In the example with $\Gamma=0.2$ and
+$\hat\lambda/\lambda_0=3$, the resulting fraction is $0.5$ and its ratio to
+the baseline fraction is $2.5$. This is a ratio of reservation fractions,
+not of costs or regret slopes. Claiming a cost gain from it would require
+an analysis of how the two policies change queue trajectories and diversion.
+The paired cost comparison below measures the combined effect directly.
 
 \clearpage
 \section{Simulation Architecture}
@@ -682,7 +480,11 @@ is used when no better feasible grid schedule is found.
 
 \subsection{Parameter Calibration}
 
-Arrival parameters are calibrated to synthetic NHAMCS data \cite{johnson2023mimic}. The NHPP in \eqref{eq:nhpp} uses $\lambda_{\text{base}} = 10.0$, $A = 0.3$, $\phi = \pi/2$, yielding a daily mean of 240 arrivals. Acuity composition: 10\% critical, 30\% urgent, 60\% routine, based on published ESI distributions. A MIMIC-IV demo cohort (236 ED visits) provides an alternative calibration with 42\% critical, 17\% urgent, 41\% routine, reflecting the higher-acuity profile of admitted ED patients.
+For the synthetic baseline, \eqref{eq:nhpp} uses $\lambda_{\text{base}}=10.0$,
+$A=0.3$, and $\phi=\pi/2$, giving a target daily mean of 240 arrivals. The
+baseline mix is 10\% critical, 30\% urgent, and 60\% routine. The separate
+MIMIC-IV demo calibration uses admission type to assign alternative case-mix
+labels; it does not use observed ESI scores.
 
 \subsection{Simulation Parameters}
 
@@ -690,7 +492,7 @@ Arrival parameters are calibrated to synthetic NHAMCS data \cite{johnson2023mimi
 \item Number of beds: $B_{\max} = 20$
 \item Horizon: $T = 48$ hours (6 epochs of 8 hours each)
 \item Robustness budget: $\Gamma = 0.2$
-\item CUSUM threshold: $h = 5.0$ (calibrated for $\text{ARL}_0 \approx 168$ hours)
+\item CUSUM threshold: $h = 5.0$
 \item Sliding window: $w = 6$ observations
 \item Replications: 30 per scenario with matched seeds across policies
 \end{itemize}
@@ -764,14 +566,14 @@ The delays in Table~\ref{tab:detect} are empirical. The hourly series has
 diurnal variation, and the implemented likelihood ratio uses a fixed reference
 shift. The stationary Poisson bounds are not directly comparable to these delays.
 
-\subsection{Negative-Result Audit: Reservation Alone Does Not Bind}
+\subsection{When Reservation Changes Do Not Affect Admissions}
 \label{sec:negative-audit}
 
-The natural first design is to make the $\Gamma$ budget itself adaptive: on detection, expand $\Gamma_{\text{eff}}$ beyond the static baseline's $\Gamma$, on the reasoning that a wider uncertainty set hedges harder against the new regime. We report this design as a \textbf{negative result}: under a $\Gamma$-matched comparison the reservation-only policy performs \emph{identically} to the static robust baseline (0\% regret reduction) in every scenario.
-
-The reason is structural, not a calibration failure. Reservation determines \emph{which} queued patient occupies a bed next; it does not change how many beds are occupied or how many patients are waiting. In an overloaded ED, the critical queue is essentially never empty, so whenever re-reservation frees a bed it is immediately claimed by an already-waiting critical patient. The reservation constraint is therefore never the active one --- admission decisions are made by the back of the critical queue, not by the policy. Expanding $\Gamma_{\text{eff}}$ to 0.5 during a surge changes no realized allocation.
-
-This is what motivates admission control. Diverting routine arrivals is the only action in this action space that reduces the offered load reaching the unit; the other actions merely reprioritize a queue that is already fully backlogged. A regime in which the policy can \emph{reduce} the load is one where the $\Gamma$ budget finally has something to bind against.
+At a decision where the number of queued critical patients equals or exceeds
+the number of available beds, both reservation rules fill all available beds
+with critical patients. Their reservation fractions then have no effect on
+that decision. At decisions with fewer critical patients, the fractions can
+affect lower-priority admissions. Diversion changes who joins the queue.
 
 The cost comparison in Table~\ref{tab:results} evaluates the combined policy:
 routine diversion at a fixed modeled cost and adaptive reservation. It does
@@ -799,7 +601,8 @@ G(t) \equiv R^{\text{robust}}(t) - R^{\text{adapt}}(t) = C^{\text{robust}}(t) - 
 \end{equation}
 so $G(t)$ is estimated from realized costs alone with no oracle approximation.
 
-Theorem~2(a) predicts $G(t) \approx (1-\rho)\,C\,(t-\tau^*)^+$: a constant per-hour margin that persists while the shift is active. Table~\ref{tab:longhorizon} confirms this, and shows the margin is regime-dependent rather than universal.
+Table~\ref{tab:longhorizon} summarizes how the realized cost difference
+changes across segments in these runs.
 
 \begin{table}[!htbp]
 \centering
@@ -824,7 +627,11 @@ Creeping Crisis & drift onset (13--50) & 183   & 9\,569 \\
 
 Two observations follow. First, the per-hour margin tracks \emph{shift intensity}, not time: in Flash Flood it is 2\,092 cost/h while the 3$\times$ surge is on and falls to 13 cost/h once the surge clears, so the gain plateaus rather than compounding. Second, in Creeping Crisis the margin \emph{grows} over time (183 $\to$ 3\,601 cost/h) because the drift keeps the system overloaded for longer, and the system never returns to a regime where the adaptive policy is worse. The long-horizon benefit of admission control is therefore concentrated in sustained or repeatedly-recurring overload, which is the operational case that matters for ED planning, rather than in a single transient spike.
 
-Over the full post-detection window a linear fit dominates a logarithmic one in Creeping Crisis ($R^2=0.94$ vs $0.76$), consistent with the linear-margin prediction; in Flash Flood the log fit is slightly better ($R^2=0.59$ vs $0.42$) precisely because the margin saturates once the surge ends. We emphasize that these are descriptive fits on 137--149 hourly points, not hypothesis tests of a growth exponent: with a single scenario family and autocorrelated increments they should be read as evidence consistent with Theorem~2(a), not as a measurement of an asymptotic rate.
+Over the full post-detection window, the linear fit had higher $R^2$ than the
+logarithmic fit in the drift ($0.94$ vs.\ $0.76$). In the transient surge,
+the logarithmic fit had higher $R^2$ ($0.59$ vs.\ $0.42$). These are
+descriptive fits to temporally dependent observations at one horizon. They
+do not establish an asymptotic rate.
 
 \begin{figure*}[!htbp]
 \centering
@@ -864,9 +671,14 @@ $2\times$ surge, high-acuity mix & 44.50 & $3.03\times 10^{-28}$ & $1.86 \times 
 Both paired tests support a cost difference in each surge configuration.
 Baseline pairs had zero difference, so no test statistic is reported.
 
-\subsection{MIMIC-IV Validation}
+\subsection{Preliminary MIMIC-IV Demo Calibration}
 
-To demonstrate generalizability beyond synthetic NHAMCS calibration, we repeat the Flash Flood experiment using parameters calibrated from the MIMIC-IV demo cohort \cite{johnson2023mimic}. The demo-calibrated acuity mix (42\% critical, 17\% urgent, 41\% routine) reflects a higher-acuity population than the NHAMCS baseline, since the demo dataset is sourced from patients subsequently admitted to the hospital.
+We repeated the simulated 12-hour surge using arrival parameters and a
+case mix derived from the MIMIC-IV demo cohort \cite{johnson2023mimic}.
+The labels (42\% critical, 17\% urgent, 41\% routine) are assigned using
+hospital admission type as a proxy; they are not measured Emergency Severity
+Index (ESI) triage scores. This is a calibration sensitivity exercise, not
+clinical validation.
 
 \begin{table}[!htbp]
 \centering
@@ -893,7 +705,8 @@ the shared benchmark cancels within each pair. Total-cost percentages are
 unavailable from the archived cost-gap columns, so we do not compare the
 percentage in this auxiliary run to Table~\ref{tab:results}.
 
-The validation pipeline applies the calibrated acuity mix and diurnal shape at environment construction and runs the identical flash-flood surge as the main experiments, so that the two calibrations differ only in patient mix and not in scenario structure.
+The run uses the same surge schedule and changes both the proxy case mix and
+the fitted diurnal profile. It does not isolate an acuity effect.
 
 \section{Discussion and Limitations}
 
@@ -946,44 +759,31 @@ $g(u)=u\log u-(u-1)$.  Then $g(1)=0$, $g'(u)=\log u$, $g''(u)=1/u>0$, so $g$
 is strictly convex with global minimum $0$ at $u=1$.  Taylor expansion gives $g(1+h)=h^2/2+O(h^3)$, i.e.\ $D_{\text{KL}}(a\parallel b)=\frac{(a-b)^2}{2b}+O((a-b)^3)$ as $a\to b$.
 \end{proof}
 
-\subsection{Theorem~\ref{thm:lorden}: seven-step derivation}
+\subsection{Proof of the matched Poisson delay bound}
 
 \begin{proof}
-1. \textit{Unreflected walk.} Define $M_t=\sum_{i=1}^t Y_i$ with $M_0=0$.
-   At $\tau-1$, $S_{\tau-1}<h$, so $S_\tau=\max(0,S_{\tau-1}+Y_\tau)\le h+Y_\tau^+$.
+Condition on an alarm-free pre-change history. Write $c=\log(\lambda_1/\lambda_0)>0$
+and $d=\lambda_1-\lambda_0$, so the subsequent increments are $Y=cX-d$ with
+$X\sim\operatorname{Poisson}(\lambda_1)$. From every surviving state, an
+increment at least $h$ causes an alarm. Its probability is strictly
+positive and independent of prior counts, so $N$ has a geometric upper
+tail bound and finite mean.
 
-2. \textit{Wald for the unrestricted sum.} $\{Y_t\}$ are i.i.d.\ under
-   $P_1$ with mean $D_{\text{KL}}$.  Wald's identity (valid for Poisson since
-   $\mathbb{E}_1[e^{sY}]<\infty$ for small $s$) gives for any stopping
-   time $\sigma$ with $\mathbb{E}_1[\sigma]<\infty$,
-   $\mathbb{E}_1[M_\sigma]=D_{\text{KL}}\mathbb{E}_1[\sigma]$.
-
-3. \textit{Relate $S_\tau$ to $M_\tau$.}  The reflected walk satisfies
-   $S_t=M_t-\min_{0\le k\le t}M_k$ (by induction on $t$).  Since
-   $\min_{k}M_k\le M_0=0$, we have $S_t\ge M_t$ pointwise, hence
-   $\mathbb{E}_1[S_\tau]\ge\mathbb{E}_1[M_\tau]$.
-   Lorden's key lemma (Siegmund Ch.~8, Lemma 8.2) shows the worst case for
-   the \textit{upper} bound has no early reflections, so we may chain the
-   inequalities in the textbook short form via $S_\tau\le h+Y_\tau^+$.
-
-4. \textit{Combine steps 2--3:} $D_{\text{KL}}\mathbb{E}_1[\tau]
-   =\mathbb{E}_1[M_\tau]\le\mathbb{E}_1[S_\tau]\le h+\kappa$.
-
-5. \textit{Bounds on $S_\tau$:} by definition $S_\tau\ge h$, and by step 1
-   $S_\tau\le h+Y_\tau^+$.
-
-6. \textit{Take expectations:} $h\le\mathbb{E}_1[S_\tau]\le h+\kappa$ where
-   $\kappa=\mathbb{E}_1[Y_\tau^+]\le\mathbb{E}_1[\max(0,Y)]\le\log r\cdot\lambda_1$ with $r=\lambda_1/\lambda_0$.
-
-7. \textit{Divide:} $h/D_{\text{KL}}\le\mathbb{E}_1[\tau]\le(h+\kappa)/D_{\text{KL}}$.
-   Condition on $\{\tau\ge\tau^*\}$ and shift the origin to $\tau^*$ to get
-   \eqref{eq:lorden}.  The textbook $1+h/D_{\text{KL}}$ follows when
-   $\kappa\le D_{\text{KL}}$ (e.g.\ $r\le e$ as in our $10\to12$ case).
+For a pre-update score $s<h$, put $u=(h+d-s)/c$ and $m=\lceil u\rceil\ge1$.
+The crossing event is $X\ge m$, and the overshoot is $c(X-u)$. Using the
+Poisson mass identity $\lambda_1\Pr(X=m-1)=m\Pr(X=m)$,
+\begin{equation}
+\mathbb{E}[X-m\mid X\ge m]
+= \lambda_1-m+m\Pr(X=m\mid X\ge m)\le\lambda_1.
+\end{equation}
+Since $0\le m-u<1$, the expected overshoot conditional on the past and
+crossing at that step is at most $c(\lambda_1+1)$. Averaging over the
+crossing step and histories preserves this uniform bound. Reflection from
+a nonnegative initial score gives $S_\tau\ge\sum_{j=1}^N Y_j$ pathwise.
+Wald's identity therefore gives
+$D_{\text{KL}}\mathbb{E}[N]\le\mathbb{E}[S_\tau]\le h+c(\lambda_1+1)$
+under the fixed pre-change history, proving the claim.
 \end{proof}
-
-\subsection{Siegmund ARL calibration arithmetic}
-
-For $\lambda_0=10,\lambda_1=12$: $D_{\text{KL}}(10\parallel12)=10\log(10/12)+2\approx0.177$, so \eqref{eq:arl0} with $h=5$ gives $\text{ARL}_0\approx(e^5-5-1)/0.177=(148.4-6)/0.177\approx806$h. For $\lambda_0=10,\lambda_1=30$: $D_{\text{KL}}(10\parallel30)=10\log(10/30)+20\approx9.01$, giving $\text{ARL}_0\approx142.4/9.01\approx15.8$h. The paper's $h=5.0$ is chosen by Monte Carlo binary search over $h\in[1,50]$ (2,000 Poisson streams of length $500$) to hit $\text{ARL}_0\approx168$h for the tested shift mixture.
 
 \bibliographystyle{plainnat}
 \bibliography{references}
