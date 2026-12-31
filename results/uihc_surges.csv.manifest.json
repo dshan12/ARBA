@@ -1,0 +1,23 @@
+{
+  "output": "uihc_surges.csv",
+  "git_hash": "11bebb0ec5ad85c0451164e1d62b45720b69ba16",
+  "timestamp_utc": "2026-09-29T16:58:37.404172+00:00",
+  "params": {
+    "source": "UIHC ED arrivals (University of Iowa Hospitals & Clinics), 2013-07-01..2018-03-31, hourly, via CRAN fastTS 1.0.3",
+    "url": "https://cran.r-project.org/src/contrib/fastTS_1.0.3.tar.gz",
+    "n_hours": 41640,
+    "date_range": [
+      "2013-07-01 00:00:00",
+      "2018-03-31 23:00:00"
+    ],
+    "surge_ratio_threshold": 1.15,
+    "surge_window_hours": 24,
+    "surge_baseline_days": 14,
+    "min_duration_hours": 1,
+    "top": null,
+    "n_windows_written": 390
+  },
+  "seeds": [],
+  "deterministic": true,
+  "note": "No RNG: windows are contiguous runs extracted from UIHC counts."
+}

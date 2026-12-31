@@ -236,11 +236,13 @@ finite set of load scenarios `l^(s)` with equal probability, the CVaR-robust
 version replaces the objective with
 
 ```
-CVaR_α = mean of the worst (1−α) fraction of
-         { Σ_k a_k · l_k^(s) · B_erlang(l_k^(s), x_k) }
+tail score = mean of the largest ceil((1−α) · n) scenario losses
+scenario loss(s) = Σ_k a_k · l_k^(s) · B_erlang(l_k^(s), x_k)
 ```
 
-and can be combined with the equity cap. The solver enumerates every integer
+where `n` is the number of scenarios. This approximates CVaR by including
+whole scenarios (two of nine at α = 0.8) and can be combined with the
+equity cap. The solver enumerates every integer
 composition of `B`: exact for the two-unit instance (21 splits), guarded for
 larger `K` (`src/reallocation/equity.py`). The unconstrained case remains the
 exact separable-convex `optimal_split`.

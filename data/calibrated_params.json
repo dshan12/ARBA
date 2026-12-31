@@ -8,7 +8,7 @@
     "urgent": 0.37,
     "routine": 0.5
   },
-  "source": "NHAMCS 2020-2023 published rates (synthetic calibration)",
+  "source": "Synthetic Poisson counts generated from assumed parameters",
   "n_days": 365,
   "mean_daily_arrivals": 144.33
 }

@@ -1,0 +1,26 @@
+{
+  "output": "equity_frontier.csv",
+  "git_hash": "61d4b03785de472de9db6190cf6dbedfdeb10cc1",
+  "timestamp_utc": "2026-09-29T22:54:44.411853+00:00",
+  "params": {
+    "reps": 3,
+    "duration": 48.0,
+    "lambda_base": 10.0,
+    "B_max": 20,
+    "scenarios": [
+      "flash_flood"
+    ],
+    "seed_base": 5000,
+    "objectives": [
+      "efficiency(1/10/100)",
+      "equity_min_wait(maxmin)",
+      "opportunity_cost(counterfactual)"
+    ],
+    "c_star_mean": 48.0
+  },
+  "seeds": [
+    5000,
+    5001,
+    5002
+  ]
+}

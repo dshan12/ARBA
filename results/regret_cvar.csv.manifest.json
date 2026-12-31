@@ -1,0 +1,14 @@
+{
+  "output": "regret_cvar.csv",
+  "git_hash": "448d7a82c8a0c881511b455ba736f4eae8be1140",
+  "timestamp_utc": "2026-10-26T02:58:21.315915+00:00",
+  "params": {
+    "input": "multi_rep_summary.csv",
+    "levels": [
+      0.8,
+      0.9
+    ],
+    "n_reps": 30
+  },
+  "seeds": null
+}

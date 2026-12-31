@@ -1,0 +1,17 @@
+{
+  "output": "stress_flash_flood.csv",
+  "git_hash": "364610e86ea3e8ca6ae3adca28ce047b557d1ff5",
+  "timestamp_utc": "2026-09-29T01:21:05.072300+00:00",
+  "params": {
+    "scenario": "flash_flood",
+    "scenario_params": null,
+    "lambda_base": 3.0,
+    "n_reps": 2,
+    "duration": 10.0,
+    "B_max": 5
+  },
+  "seeds": [
+    42,
+    43
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "output": "mimic_validation_10rep.csv",
+  "git_hash": "9b5f9ed62a7d02b03d6ad4bbf845004a06aa56c0",
+  "timestamp_utc": "2026-09-29T02:19:26.820290+00:00",
+  "params": {
+    "synthetic": false,
+    "reps": 10,
+    "duration": 48.0,
+    "B_max": 20,
+    "seed_base": 42,
+    "source": "MIMIC-IV (demo)",
+    "lambda_base": 10.0,
+    "amplitude": 0.3,
+    "phase": 1.5707963267948966
+  },
+  "seeds": [
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51
+  ]
+}

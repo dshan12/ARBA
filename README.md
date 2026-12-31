@@ -111,7 +111,7 @@ alternative calibration; it does not establish clinical validity.
 │   ├── simulation.py     Simulation runner and stress test framework
 │   ├── theory.py         Poisson delay bound and historical diagnostics
 │   ├── online_learning.py    Online convex optimization policy
-│   ├── calibration.py    NHAMCS-based parameter estimation
+│   ├── calibration.py    Synthetic parameter fitting and MIMIC-IV demo option
 │   ├── patient.py        Patient data model and acuity taxonomy
 │   ├── regret.py         Regret computation utilities
 │   ├── risk.py           Tail-risk (CVaR) summaries of paired regrets
@@ -234,9 +234,18 @@ bed reallocation study.
 
 ## Documentation
 
-- **[Paper](paper/paper.tex)** - 17-page manuscript with theoretical analysis, negative-result audit, and empirical results. Builds clean with `pdflatex && bibtex && pdflatex && pdflatex` (0 errors, 0 undefined references).
+- **[ED admission-control manuscript](paper/paper.tex)** — CUSUM-triggered admission and reservation decisions for a single emergency department.
+- **[ED reference audit](docs/reference_audit.md)** — Source checks and corrections for the original manuscript.
+- **[Bed-reallocation extension manuscript](paper/reallocation.tex)** — When to move vacant beds between units, and how switching costs and equity affect the result. See the [study documentation](docs/reallocation_study.md) for experiment details.
 - **[Revision blueprint](docs/revision_blueprint.md)** - Venue analysis, section-by-section verdicts, and missing-citation list used to restructure the paper for Health Care Management Science.
 - **[Tail risk of the gain](docs/regret_tail_risk.md)** - CVaR re-reading of the 30-replication paired regrets: how much the adaptive policy still saves in its worst runs.
+
+Build the two PDFs from the repository root:
+
+```bash
+cd paper
+latexmk -pdf -interaction=nonstopmode -halt-on-error paper.tex reallocation.tex
+```
 
 ---
 
@@ -262,7 +271,7 @@ This project builds on foundational work in three areas:
 - **Robust optimization:** Bertsimas & Sim (2004), *The Price of Robustness*; Ben-Tal, El Ghaoui & Nemirovski (2009), *Robust Optimization*
 - **Sequential change detection:** Page (1954), *Continuous Inspection Schemes*; Lorden (1971), *Procedures for Reacting to a Change in Distribution*; Moustakides (1986), *Optimal Stopping Times for Detecting Changes*
 - **Online convex optimization:** Zinkevich (2003), *Online Convex Programming*; Hazan, Agarwal & Kale (2007), *Logarithmic Regret Algorithms*
-- **Healthcare operations:** Chan, Farias & Reyes (2016), *Robust Optimization for ED Staffing*; Nohadani & Roy (2017), *Robust Optimization with Time-Dependent Uncertainty in Radiation Therapy*
+- **Healthcare operations:** Hu, Chan & Dong (2025), *Prediction-Driven Surge Planning with Application to Emergency Department Nurse Staffing*; Nohadani & Roy (2017), *Robust Optimization with Time-Dependent Uncertainty in Radiation Therapy*
 
 A complete bibliography is available in [`paper/references.bib`](paper/references.bib).
 

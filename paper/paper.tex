@@ -3,7 +3,7 @@
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{natbib}
 \usepackage{graphicx}
-\usepackage{hyperref}
+\usepackage[hidelinks]{hyperref}
 \usepackage{booktabs}
 \usepackage{xcolor}
 \newcommand{\todo}[1]{\textbf{\color{red}[TODO: #1]}}
@@ -47,28 +47,45 @@ diversion and does not establish a global optimum.
 
 \section{Introduction}
 
-Emergency department crowding is a persistent public health crisis with demonstrable consequences for patient outcomes. Studies consistently document that crowding correlates with higher mortality rates, prolonged inpatient stays once admitted, increased ambulance diversion, and higher rates of patients leaving without being seen \cite{sridhar2013patient,golshani2019bed}. At its operational core, ED crowding reflects a resource allocation problem: an ED has a fixed number of beds, but patient demand --- both in volume and acuity composition --- exhibits pronounced non-stationarity. Arrivals follow diurnal patterns (peaking in late morning, troughing overnight), weekly seasonality, and are punctuated by shock events such as mass casualty incidents, seasonal influenza outbreaks, or severe weather.
+Reviews associate emergency department crowding with treatment delays,
+ambulance diversion, and adverse patient outcomes
+\citep{hoot2008systematic,morley2018crowding}. One operational problem is
+how to manage a limited pool of beds when the rate and case mix of
+arrivals change.
 
-Robust optimization offers a framework for decisions under uncertainty in
-healthcare operations \cite{bertsimas2004price,bental2009robust,chan2016robust}.
+Robust optimization offers a framework for decisions under uncertainty
+\citep{bertsimas2004price,bental2009robust}.
 A reservation rule set for normal demand may be a poor fit during a surge.
 We ask whether using an arrival alarm to change admission and reservation
 decisions lowers modeled cost under specified demand scenarios.
 
-\paragraph{Related work.} Our work bridges four distinct literatures. First, \citet{bertsimas2004price} introduced $\Gamma$-robustness, which interpolates between nominal and worst-case optimization via a budget-of-uncertainty parameter; \citet{bertsimas2011theory} survey the broader theory and applications. \citet{chan2016robust} applied robust optimization to ED staffing, and \citet{nohadani2017robust} extended the framework to time-dependent uncertainty sets in radiation therapy, demonstrating that uncertainty sets can be partitioned across temporal segments. Our work automates this segmentation using sequential change detection, placing the CUSUM trigger inside the adjustable robust optimization paradigm of \citet{bental2004adjustable} as a data-driven recourse rule that adapts the uncertainty set mid-horizon. Precedent for moving beyond worst-case hedging comes from \citet{sun2023equitable}, who use CVaR constraints over historical demand to control tail risk in anesthesiologist scheduling, noting that worst-case robust solutions are excessively conservative in day-to-day clinical operations while hedging only the upper tail reduces conservativeness; our CUSUM-triggered re-centering pursues the same goal adaptively rather than through a static risk measure. Distributionally robust optimization \citep{delage2010distributionally,wiesemann2014distributionally} is the natural alternative to our box-set approach; we retain box sets because they admit closed-form sequential policies, whereas moment-based ambiguity sets are far costlier to re-solve online.
+\paragraph{Related work.} \citet{hoot2008forecasting} use discrete-event
+simulation to forecast ED crowding, and \citet{hu2025surge} use demand
+forecasts to set baseline and surge nurse staffing. We study admission
+decisions for a fixed pool of beds. \citet{nohadani2017robust} develop
+time-dependent uncertainty sets for radiation therapy; our reservation
+heuristic responds to an alarm rather than solving such a robust program.
 
-Second, sequential change-point detection dates to \citet{page1954continuous}, who introduced the CUSUM for quality control in manufacturing. \citet{lorden1971procedures,moustakides1986optimal} established CUSUM's optimality: among all stopping rules with a given in-control false-alarm rate, CUSUM minimizes the worst-case detection delay. \citet{lai1995sequential} and \citet{tartakovsky2014sequential} provide comprehensive surveys. Prospective CUSUM surveillance is established practice in public health and hospital monitoring \citep{sonesson2003review,unkel2012statistical}, including risk-adjusted CUSUM charts that condition the surveillance statistic on patient covariates for clinical quality monitoring \citep{roy2020riskadjusted}. Our acuity-weighted detector (Section~\ref{sec:adaptive-policy}) is the operational analogue for demand surveillance: where \citet{roy2020riskadjusted} risk-adjust by patient covariates, we weight the hourly arrival count by mean acuity severity, so a composition shift moves the statistic even when raw volume does not. These theoretical guarantees make CUSUM the natural detector for our setting.
+\citet{page1954continuous} introduced CUSUM. \citet{lorden1971procedures}
+defines a worst-case detection criterion for the classical change-point
+problem, and \citet{moustakides1986optimal} establishes CUSUM optimality
+under the corresponding model and false-alarm constraint. These results
+do not assert optimality for the diurnal simulator. Public health
+surveillance uses related sequential methods \citep{sonesson2003review,unkel2012statistical}.
+\citet{roy2020riskadjusted} adjust a radiotherapy plan-quality control chart
+for patient and treatment covariates. Our optional acuity weighting changes
+the demand signal, rather than fitting a covariate-adjusted quality model.
 
-Third, \citet{zinkevich2003online} and \citet{hazan2007logarithmic} give
+\citet{zinkevich2003online} and \citet{hazan2007logarithmic} give
 regret bounds for specific online optimization algorithms. These results
 motivate comparison with online estimators, but neither algorithm is
-implemented by the policy evaluated here. \citet{golrezaei2026online} study
-online robust resource allocation with adaptive regret in a stationary setting.
+implemented by the policy evaluated here. \citet{golrezaei2026advice} study
+online allocation with convex-set advice about demand, balancing performance
+when advice is accurate against robustness when it is not.
 
-Fourth, dynamic regret is a standard benchmark in nonstationary optimization
-\citep{besbes2014stochastic,besbes2015non,hall2015online}. Here the deployed
-queueing policy is evaluated by paired cost comparisons. The simulation follows
-the discrete-event ED queueing tradition \citep{hoot2008forecasting,green2006managing}.
+Dynamic regret is a benchmark in nonstationary optimization
+\citep{besbes2015non}. Here the deployed queueing policy is evaluated by
+paired cost comparisons.
 
 \paragraph{Contribution.} We make four contributions:
 \begin{enumerate}
@@ -117,14 +134,18 @@ policy fills beds according to its reservation and priority rules.
 
 \subsection{Patient Acuity and Costs}
 
-We use the Emergency Severity Index (ESI) aggregated to three levels, following standard practice in healthcare operations research:
+The Emergency Severity Index (ESI) is a five-level triage scale
+\citep{gilboy2011esi}. We group those levels into three simulation classes:
 \begin{itemize}
 \item \textbf{Critical} (ESI 1-2): weight $w_{\text{crit}} = 100$, service time $\sim \operatorname{Lognormal}(\mu=3\text{h}, \sigma=1\text{h})$
 \item \textbf{Urgent} (ESI 3): weight $w_{\text{urg}} = 10$, service time $\sim \operatorname{Lognormal}(\mu=2\text{h}, \sigma=0.75\text{h})$
 \item \textbf{Routine} (ESI 4-5): weight $w_{\text{rout}} = 1$, service time $\sim \operatorname{Lognormal}(\mu=1\text{h}, \sigma=0.5\text{h})$
 \end{itemize}
 
-The weights reflect clinical priority: a 1-hour delay for a critical patient is treated as equivalent to a 100-hour delay for a routine patient. Service times follow log-normal distributions calibrated to published NHAMCS length-of-stay statistics \cite{johnson2023mimic}.
+The weights encode a modeled priority: a one-hour delay for a critical
+patient carries the same charge as a 100-hour delay for a routine patient.
+The log-normal parameters are simulation inputs; they were not fitted to
+survey microdata or to measured bed service times.
 
 \subsection{Arrival Process}
 
@@ -169,7 +190,9 @@ $C^{\pi}-\widehat V_T$ only as a benchmark difference.
 The adaptive policy is only as good as its sensor.  We need a rule that
 watches the arrival counts $X_1,X_2,\dots$ and shouts ``change!'' soon after
 the distribution shifts, but rarely shouts when nothing changed.  Page's
-CUSUM (1954) does exactly this and is minimax-optimal \cite{lorden1971procedures,moustakides1986optimal}.
+CUSUM accumulates evidence in this manner. Its minimax optimality result
+applies to the classical matched change-point setting
+\citep{lorden1971procedures,moustakides1986optimal}.
 We present the Poisson specialization with explicit constants; full
 step-by-step derivations are deferred to the Appendix for reproducibility.
 
@@ -223,9 +246,13 @@ For Poisson, the Kullback-Leibler divergence (expected log-likelihood ratio)
 has a closed form.  Let $r=\lambda_1/\lambda_0$:
 
 \begin{equation}
-D_{\text{KL}}(\lambda_1\parallel\lambda_0)=\mathbb{E}_{\lambda_1}[\ell(X)]
- =\lambda_1\log r-(\lambda_1-\lambda_0),\qquad
-D_{\text{KL}}(\lambda_0\parallel\lambda_1)=\lambda_0\log\frac1r-(\lambda_0-\lambda_1).
+\begin{aligned}
+D_{\text{KL}}(\lambda_1\parallel\lambda_0)
+ &=\mathbb{E}_{\lambda_1}[\ell(X)]\\
+ &=\lambda_1\log r-(\lambda_1-\lambda_0),\\
+D_{\text{KL}}(\lambda_0\parallel\lambda_1)
+ &=\lambda_0\log(1/r)-(\lambda_0-\lambda_1).
+\end{aligned}
 \end{equation}
 
 Both are $\ge0$ with equality iff $\lambda_1=\lambda_0$ (Lemma 1 below).
@@ -291,10 +318,10 @@ count, so the result does not transfer by that transformation.
 \label{thm:lorden}
 Under Assumption~\ref{ass:change}, let $N$ count the post-change observations
 through the alarm, conditional on no earlier alarm. For any pre-change
-history with $S_{\tau^*-1}<h$,
+history $\mathcal H$ with $S_{\tau^*-1}<h$,
 
 \begin{equation}
-\mathbb{E}_1[N\mid\text{pre-change history}]\le
+\mathbb{E}_1[N\mid\mathcal H]\le
  \frac{h+(\lambda_1+1)\log(\lambda_1/\lambda_0)}
  {D_{\text{KL}}(\lambda_1\parallel\lambda_0)}.
 \label{eq:lorden}
@@ -410,7 +437,6 @@ not of costs or regret slopes. Claiming a cost gain from it would require
 an analysis of how the two policies change queue trajectories and diversion.
 The paired cost comparison below measures the combined effect directly.
 
-\clearpage
 \section{Simulation Architecture}
 \label{sec:simulation}
 
@@ -478,9 +504,13 @@ is used when no better feasible grid schedule is found.
 
 \section{Experimental Design}
 
-\subsection{Parameter Calibration}
+\subsection{Synthetic Inputs and Demo Calibration}
 
-For the synthetic baseline, \eqref{eq:nhpp} uses $\lambda_{\text{base}}=10.0$,
+The 2022 National Hospital Ambulatory Medical Care Survey reports national
+ED triage distributions \citep[Table 6]{cairns2024nhamcs}. The stress-test
+inputs below were chosen for simulation and were not fitted to the survey.
+For the synthetic baseline,
+\eqref{eq:nhpp} uses $\lambda_{\text{base}}=10.0$,
 $A=0.3$, and $\phi=\pi/2$, giving a target daily mean of 240 arrivals. The
 baseline mix is 10\% critical, 30\% urgent, and 60\% routine. The separate
 MIMIC-IV demo calibration uses admission type to assign alternative case-mix
@@ -596,7 +626,10 @@ called Creeping Crisis uses a compounded drift. It is distinct from the
 sustained step in the 48-hour experiment. For any common reference, the
 paired difference reduces to the cost difference:
 \begin{equation}
-G(t) \equiv R^{\text{robust}}(t) - R^{\text{adapt}}(t) = C^{\text{robust}}(t) - C^{\text{adapt}}(t),
+\begin{aligned}
+G(t) &\equiv R^{\text{robust}}(t)-R^{\text{adapt}}(t)\\
+     &=C^{\text{robust}}(t)-C^{\text{adapt}}(t),
+\end{aligned}
 \label{eq:gain-cancels}
 \end{equation}
 so $G(t)$ is estimated from realized costs alone with no oracle approximation.
@@ -674,7 +707,8 @@ Baseline pairs had zero difference, so no test statistic is reported.
 \subsection{Preliminary MIMIC-IV Demo Calibration}
 
 We repeated the simulated 12-hour surge using arrival parameters and a
-case mix derived from the MIMIC-IV demo cohort \cite{johnson2023mimic}.
+case mix derived from MIMIC-IV Clinical Database Demo v2.2
+\citep{johnson2023mimicdemo}.
 The labels (42\% critical, 17\% urgent, 41\% routine) are assigned using
 hospital admission type as a proxy; they are not measured Emergency Severity
 Index (ESI) triage scores. This is a calibration sensitivity exercise, not
@@ -744,7 +778,7 @@ Baseline costs were unchanged. These are paired savings in a simulation with
 a fixed diversion price; the hindsight scheduling comparison does not
 establish a regret reduction against a global optimum.
 
-\paragraph{Future work.} Several extensions are natural. First, adaptive CUSUM variants that estimate the post-shift magnitude online would relax the assumption of known $\lambda_1$ (acuity weighting itself is done: Section~\ref{sec:adaptive-policy}). Second, extending the MDP formulation to include discharge decisions and stochastic service times would increase realism. Third, coupling the staffed-bed cap to an explicit nurse-rostering optimizer rather than a fixed cap-and-derate would close the staffing loop. Fourth, validation on the full MIMIC-IV-ED dataset (with ESI scores) would strengthen the empirical contribution.
+\paragraph{Future work.} Several extensions are natural. First, adaptive CUSUM variants that estimate the post-shift magnitude online would relax the assumption of known $\lambda_1$ (acuity weighting itself is done: Section~\ref{sec:adaptive-policy}). Second, extending the MDP formulation to include discharge decisions and stochastic service times would increase realism. Third, coupling the staffed-bed cap to an explicit nurse-rostering optimizer rather than a fixed cap-and-derate would close the staffing loop. Fourth, the recorded triage acuity in MIMIC-IV-ED \citep{johnson2023mimiced} could support a separate calibration study.
 
 \appendix
 \section{Deferred Derivations}
@@ -773,8 +807,11 @@ For a pre-update score $s<h$, put $u=(h+d-s)/c$ and $m=\lceil u\rceil\ge1$.
 The crossing event is $X\ge m$, and the overshoot is $c(X-u)$. Using the
 Poisson mass identity $\lambda_1\Pr(X=m-1)=m\Pr(X=m)$,
 \begin{equation}
+\begin{aligned}
 \mathbb{E}[X-m\mid X\ge m]
-= \lambda_1-m+m\Pr(X=m\mid X\ge m)\le\lambda_1.
+ &=\lambda_1-m\Pr(X>m\mid X\ge m)\\
+ &\le\lambda_1.
+\end{aligned}
 \end{equation}
 Since $0\le m-u<1$, the expected overshoot conditional on the past and
 crossing at that step is at most $c(\lambda_1+1)$. Averaging over the

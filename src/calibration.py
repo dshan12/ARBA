@@ -9,6 +9,7 @@ from src.patient import Acuity
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
+# The legacy NHAMCS names identify the synthetic fixture, not a survey extract.
 NHAMCS_Daily_Arrivals: float = 144.0
 NHAMCS_Hourly_Peak_Hour: int = 11
 NHAMCS_Amplitude: float = 0.35
@@ -100,8 +101,7 @@ def calibrate(
             print(f"Calibrated parameters written to {out_path} (source: {params['source']})")
             return params
         except ImportError:
-            print("MIMIC calibrator not available, falling back to NHAMCS")
-            source = "nhamcs"
+            print("MIMIC calibrator not available, falling back to synthetic counts")
 
     hours, counts = generate_synthetic_nhamcs(n_days=n_days, seed=seed)
     lambda_base, amplitude, phase = _fit_sinusoidal_poisson(hours, counts)
@@ -114,7 +114,7 @@ def calibrate(
         "phase": round(phase, 4),
         "peak_hour": round((-phase * 24 / (2 * np.pi)) % 24, 2),
         "acuity_composition": acuity_map,
-        "source": "NHAMCS 2020-2023 published rates (synthetic calibration)",
+        "source": "Synthetic Poisson counts generated from assumed parameters",
         "n_days": n_days,
         "mean_daily_arrivals": round(lambda_base * 24, 2),
     }

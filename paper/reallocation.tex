@@ -1,0 +1,409 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs,graphicx}
+\usepackage{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{proposition}{Proposition}
+\newcommand{\ct}{\textnormal{CT}}
+
+\title{When Does Adaptive Bed Reallocation Pay Off?\\
+Change-Point Detection, Switching Costs, and Equity\\
+Under Nonstationary Hospital Demand}
+\author{Darshan Sathish Kumar\\
+UTSA Honors College, Department of Mathematics and Computer Science}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+When demand shifts between hospital units, a new bed split can reduce
+turnaways, but detecting the shift takes time and occupied beds cannot be
+transferred. We compare a fixed split, 12-hour periodic review, review
+triggered by unit-level Poisson CUSUM alarms, and a clairvoyant heuristic.
+The study uses a 20-bed, two-unit loss model with 40 paired replications per
+demand regime. During an abrupt sustained shift, change-triggered review
+blocked 133.1 fewer arrivals than the fixed split and 6.2 fewer than
+periodic review on average. During a gradual shift it blocked 5.5 more
+arrivals than periodic review. The fixed split was less costly during a
+12-hour spike. In a separate equity experiment, a disparity cap cut the
+gap in unit blocking rates by about half during a volume surge while
+increasing total turnaways by about 9\%. A steady-state calculation shows
+how the benefit of a new split must cover the cost of transferring beds
+over the time left after detection and transfer. The simulated results
+illustrate that comparison under synthetic demand.
+\end{abstract}
+
+\noindent\textbf{Keywords:} bed capacity, change-point detection, Erlang loss,
+switching costs, equity
+
+\section{Introduction}
+
+When different hospital units can use the same pool of beds, a mismatch
+between the bed split and the mix of arriving patients can leave one unit
+with idle beds while another turns patients away. A hospital could review
+the split at set times or wait for evidence that demand has changed.
+Frequent reviews may lead to moves prompted by sampling noise; waiting for
+a detection alarm may leave the old split in place too long. Moreover,
+once a new split is chosen, occupied beds must finish their current stays
+before they can be reassigned.
+
+This study extends the ARBA admission-control experiment by changing the
+decision. The ED experiment changes who joins a queue after an alarm.
+Here every policy sees the same offered demand, and the decision is how
+many of a fixed number of beds are assigned to each unit. We ask when an
+arrival-triggered review is preferable to a review on a clock or to holding
+the original split. We report turnaways, idle bed-hours, and transfers
+separately because policies can rank differently on those outcomes.
+
+\citet{bekker2017flexible} use loss models to compare dedicated, pooled,
+and earmarked beds. \citet{thompson2009reallocation} study short-term
+patient transfers between floors in anticipation of surges;
+\citet{baas2026dynamic} use stochastic lookahead to open and close rooms
+with a lead time during outbreaks. We focus on review timing in a
+two-unit system that reassigns only vacant beds. Our trigger uses
+\citeauthor{page1954continuous}'s (\citeyear{page1954continuous}) CUSUM.
+For the allocation target, we also compare blocking disparity and tail
+risk, following the use of separate equity and risk objectives by
+\citet{sun2023equitable}.
+
+\section{The bed pool and the transfer decision}
+
+There are $B$ beds across $K$ units. The split $x$ is an integer vector
+with $\sum_k x_k=B$. Unit $k$ receives a nonhomogeneous Poisson arrival
+stream with rate $\lambda_k(t)$. Service durations are independent
+exponentials with mean $s_k$, and an arrival finding all $x_k$ beds
+occupied is blocked. Patients cannot queue or use beds assigned to other
+units. At a fixed rate and split, a unit is an $M/M/x_k/x_k$ loss system.
+Its stationary blocking probability is Erlang B:
+\begin{equation}
+ b(\ell,x)=\frac{\ell^x/x!}{\sum_{j=0}^x\ell^j/j!},
+ \qquad \ell=\lambda s,\quad b(\ell,0)=1 .
+ \label{eq:erlang}
+\end{equation}
+The weighted rate of blocked arrivals at a fixed split is
+\begin{equation}
+ L(x;\lambda)=\sum_{k=1}^K w_k\lambda_k b(\lambda_k s_k,x_k).
+ \label{eq:loss}
+\end{equation}
+The arrival rate, rather than the offered load $\lambda_k s_k$, converts
+blocking probability to patients per hour. Multiplying by offered load
+would measure lost bed-hours per hour and would weight longer stays more
+heavily. We use \eqref{eq:loss} to select a target, not to approximate the
+realized blocking probability at an instant in the simulation.
+
+For the two-unit comparisons we can verify a minimum of \eqref{eq:loss}
+by evaluating all $B+1$ possible splits. The implementation uses marginal
+allocation: it starts from zero and gives the next bed to the unit with
+the largest decrease in expected loss. When each unit's marginal
+decreases are nonincreasing, taking the largest available marginal
+decrease is optimal: it takes the largest remaining element among the
+unit-specific sequences while respecting each sequence's order. In the
+main experiment we also checked the implementation's targets against
+enumeration at all 1,716 distinct load vectors encountered. The equity
+extension enumerates the feasible splits directly.
+
+Actual transfers occur at hourly decision epochs. With occupancy vector
+$o$, a target can be implemented in full only if $x_k^{\mathrm{target}}\ge
+o_k$ for all $k$. For the two-unit case, a donor can transfer up to its
+free beds, capped by the number that would bring it to its target. The
+simulator attempts an unfinished transfer again on subsequent hours
+until it is completed or replaced or canceled by the policy. Transferring
+from $x$ to $x'$ moves
+$m(x,x')=\tfrac12\sum_k |x_k'-x_k|$ beds and costs $c\,m(x,x')$. An alarm or
+a review that moves no beds incurs no switching charge.
+
+\subsection{A steady-state break-even calculation}
+
+\begin{proposition}
+Consider a constant-load episode of duration $H$. A fixed policy retains
+split $x^0$ and a second policy reaches the episode-optimal split $x^*$
+in one fully feasible move after $d<H$ hours. Suppose both splits incur
+their stationary loss rates, and the only adjustment cost is $c$ per bed
+transferred. Then moving costs less precisely when
+\begin{equation}
+ (H-d)\Delta > c\,m(x^0,x^*),
+ \qquad \Delta=L(x^0;\lambda)-L(x^*;\lambda).
+ \label{eq:break-even}
+\end{equation}
+If $d\ge H$ and no move is made, the costs tie.
+\end{proposition}
+
+\begin{proof}
+The fixed split incurs $HL(x^0;\lambda)$. The second policy incurs
+$d L(x^0;\lambda)+(H-d)L(x^*;\lambda)+c\,m(x^0,x^*)$.
+Subtracting gives \eqref{eq:break-even}.
+\end{proof}
+
+For the abrupt shift in this study the initial split $(5,15)$ has a
+stationary blocking rate of 2.509 per hour at the shifted rates. The
+target $(12,8)$ reduces it to 1.282, so $\Delta=1.227$. Moving seven beds
+at five cost units per bed requires more than 28.5 hours
+\emph{after the move} to repay the cost in this calculation. The quantity
+$d$ includes estimation and transfer delays as well as alarm delay.
+Equation~\eqref{eq:break-even} does not account for transient occupancy,
+partial moves, false alarms, a return move, or an idle-bed charge. It
+therefore does not predict the duration threshold for the simulations.
+
+\section{Experimental design}
+
+\subsection{Demand and replication}
+
+We allocate 20 beds between a unit with mean service time 3 hours and a
+general unit with mean service time 1.5 hours. The baseline arrival rates
+are $(2,8)$ per hour. Both units have unit blocking weights. The initial
+split is $(5,15)$, with zero occupancy, and the simulation runs to hour 168
+without a warm-up adjustment. Table~\ref{tab:regimes} defines the
+rate curves. ``Composition'' denotes a change in the mix; the total rate
+also changes.
+
+\begin{table}[htbp]
+\centering
+\caption{Arrival rates per hour. Both units start at $(2,8)$.}
+\label{tab:regimes}
+\begin{tabular}{ll}
+\toprule
+Regime & Rate profile after baseline\\
+\midrule
+Stable & Remains at $(2,8)$\\
+Abrupt composition shift & From hour 48, $(4,4)$ through the horizon\\
+Gradual composition shift & Linear from $(2,8)$ at hour 48 to $(4,4)$ at hour 96, then flat\\
+Composition spike & $(4,4)$ from hour 48 to 60, then $(2,8)$\\
+Volume surge & From hour 48, $(4,14.4)$ through the horizon\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For each of 40 seeds per regime, thinning generates arrival times and
+each arrival is assigned one service duration before any policy runs.
+All four policies use that stream. In the equity experiment there are 20
+paired seeds per regime; each one-parameter sweep uses 24. These analyses
+reuse seeds from the main experiment, so the sweeps are sensitivity
+analyses rather than held-out evaluations.
+
+\subsection{Policies}
+
+\begin{description}
+\item[Fixed.] Hold the baseline split for the whole run.
+\item[Periodic.] At each 12-hour review, estimate each unit's rate from
+its last 12 hourly counts. Target the split that minimizes
+\eqref{eq:loss} at those estimates.
+\item[Change-triggered (CT).] Update an upward and downward CUSUM for
+each unit using the completed hour's offered arrivals, including blocked
+patients. For a reference mean $r$ the alternatives are $2r$ and $r/2$.
+For an alternative mean $q$, the increment for an observation $n$ is
+$n\log(q/r)-(q-r)$. Each statistic is reflected at zero, with threshold 8
+in the main comparison. If any statistic alarms, estimate both rates from up
+to six recent counts since the last reset, select a target using
+\eqref{eq:loss}, and reset the detectors at the estimated means with a
+small positive reference floor.
+\item[Clairvoyant.] At each hourly review, use the true current rates to
+form a candidate target. Approximate the future blocking-rate saving
+from holding that target instead of the current split using the true
+future rate curve on a three-hour grid. Authorize a new target only if that
+saving exceeds the price of moving all requested beds. This heuristic
+knows the rate curve, not future arrival or service realizations. It does
+not optimize a sequence of transfers and does not include idle-bed cost
+in its lookahead score.
+\end{description}
+
+The periodic and triggered rules do not use the switching price to decide
+whether to request a new target. They differ in estimator window as well
+as review time, so their comparison concerns the two implemented policies,
+not the isolated causal effect of alarm-based timing. The shift onset is
+aligned with the periodic review clock.
+
+\subsection{Outcomes}
+
+Let $U$ be weighted blocked arrivals over a run, $I$ the idle bed-hours,
+and $M$ the number of beds transferred. With $O_k(t)$ denoting occupancy,
+\begin{equation}
+ I=BT-\int_0^T\sum_k O_k(t)\,\mathrm{d}t,
+ \qquad C=U+I+cM.
+\end{equation}
+These default prices assign one cost unit per blocked arrival and per idle
+bed-hour; $c=5$ per transfer. This is a scoring convention, not an economic
+estimate. The target objective is blocking alone. We report sample means and
+pointwise 95\% paired $t$ intervals. For each contrast, the interval uses
+the standard error of the within-seed differences, not separate policy
+standard errors; intervals are not adjusted for multiple comparisons.
+
+\section{When does triggered review help?}
+
+Table~\ref{tab:means} shows the mean outcomes, and
+Table~\ref{tab:contrasts} shows paired differences. During the abrupt
+composition shift, CT blocked 133.1 fewer arrivals than fixed and 6.2
+fewer than periodic. It also incurred 44.1 units of switching cost
+versus 98.0 for periodic. During the gradual shift, periodic blocked 5.5
+fewer arrivals than CT. CT had a lower mean composite cost in that
+case, but the paired interval included zero.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Mean blocked arrivals and composite cost over 168 hours, 40 runs per
+policy and regime. The clairvoyant heuristic is abbreviated Cl.}
+\label{tab:means}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & \multicolumn{4}{c}{Blocked arrivals} & \multicolumn{4}{c}{Composite cost}\\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Regime & Fixed & Periodic & CT & Cl. & Fixed & Periodic & CT & Cl.\\
+\midrule
+Stable & 231.0 & 236.0 & 232.8 & 231.0 & 1129.6 & 1231.1 & 1145.7 & 1129.6\\
+Abrupt & 366.9 & 240.0 & 233.8 & 218.4 & 1783.9 & 1309.0 & 1237.1 & 1143.5\\
+Gradual & 333.4 & 233.2 & 238.8 & 224.8 & 1630.3 & 1275.4 & 1258.4 & 1176.6\\
+Spike & 238.7 & 267.2 & 246.5 & 238.7 & 1197.7 & 1398.4 & 1268.5 & 1197.7\\
+Volume & 1002.8 & 909.4 & 905.5 & 897.2 & 1500.7 & 1528.2 & 1499.4 & 1500.3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption{Paired differences (CT minus comparator), mean and 95\% interval.
+Negative values favor CT.}
+\label{tab:contrasts}
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{Blocked arrivals} & \multicolumn{2}{c}{Composite cost}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Regime & CT minus fixed & CT minus periodic & CT minus fixed & CT minus periodic\\
+\midrule
+Stable & $1.8~[-0.6,4.1]$ & $-3.2~[-6.2,-0.2]$ & $16.1~[-4.0,36.2]$ & $-85.4~[-107.8,-63.0]$\\
+Abrupt & $-133.1~[-139.2,-127.0]$ & $-6.2~[-10.8,-1.5]$ & $-546.8~[-570.1,-523.5]$ & $-71.9~[-93.5,-50.4]$\\
+Gradual & $-94.6~[-99.1,-90.0]$ & $5.5~[1.4,9.7]$ & $-371.9~[-389.9,-353.9]$ & $-17.0~[-36.1,2.0]$\\
+Spike & $7.8~[4.6,10.9]$ & $-20.7~[-25.8,-15.6]$ & $70.8~[55.0,86.7]$ & $-129.9~[-151.1,-108.7]$\\
+Volume & $-97.2~[-102.8,-91.6]$ & $-3.8~[-7.1,-0.5]$ & $-1.3~[-7.4,4.7]$ & $-28.8~[-35.3,-22.3]$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With stable demand, fixed and CT had similar mean blocked counts, whereas
+periodic review incurred a mean switching charge of 70.1 despite the
+unchanged arrival rates. During the 12-hour spike, holding the baseline
+split cost less than either online rule and blocked fewer arrivals.
+For the volume surge, CT had 97.2 fewer blocked arrivals than fixed but
+about 70 more idle bed-hours and 25.9 units of transfer cost. As a result,
+their composite costs were nearly equal. Equal weight per patient and
+different lengths of stay help explain this result: a split serving more
+short-stay patients can still use fewer bed-hours. The clairvoyant
+heuristic is useful as a comparison but does not bound composite cost;
+in the volume case its mean composite cost was slightly above CT's.
+
+\subsection{Duration, trigger threshold, and switching price}
+
+Figure~\ref{fig:duration} shows how duration changes the comparison with
+fixed. At 18 hours the two rules were essentially tied on blocked
+arrivals; at 24 hours CT blocked about five fewer. At that point CT still
+had higher composite cost, by 9.4 units. The first tested duration with
+lower mean composite cost was 36 hours. The duration grid locates
+comparisons at those settings, rather than identifying a universal
+crossover.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{fig_realloc_duration.pdf}
+\caption{Mean difference in blocked arrivals over the full run for a
+transient shift of the indicated duration, 24 paired runs per setting.}
+\label{fig:duration}
+\end{figure}
+
+Lower thresholds made the detector more active under stable demand. At
+$h=1$ the mean switching cost there was 952.5, compared with 8.1 at
+$h=8$ and zero at $h=12$. In the sustained-shift runs the mean first
+alarm from the start of the run occurred near hour 53 at threshold 8
+and hour 57 at threshold 12. First alarms can occur before the shift
+and do not measure when transfers reached their targets.
+
+At switch prices of 50 and 80 the sustained-shift CT minus fixed
+composite cost differences were $-155.3$ and $100.9$, respectively.
+For the spike, CT was slightly cheaper when moves were free, and costlier
+at every positive tested price. Since the online rules do not use price
+to select a move, this sweep re-scores their same actions. It does not
+estimate the performance of a rule redesigned to wait when moves are
+expensive. The clairvoyant rule does use price; its actions can change.
+
+\section{Equity and tail-risk extension}
+
+The loss-minimizing target can concentrate blocking in one unit. For
+blocking probabilities $b_k$ at an estimated load, let
+\begin{equation}
+ D(x)=\sum_k |b_k-\bar b|,\qquad \bar b=K^{-1}\sum_k b_k.
+\end{equation}
+For two units this equals $|b_1-b_2|$. We enumerate the 21 splits to
+trace the frontier of stationary loss versus disparity
+(Figure~\ref{fig:equity}). In the simulation, one target rule selects the
+lowest-loss split satisfying $D(x)\le 0.5D(x^{\mathrm{eff}})$, where
+$x^{\mathrm{eff}}$ minimizes blocking at the estimated rates. If the cap
+is infeasible, the implementation falls back to a minimum-disparity
+split. The cap is on an estimated stationary quantity; it is not a
+guarantee about realized blocking rates.
+
+At the volume surge rates the equal-weight, loss-minimizing split is
+$(0,20)$. Its stationary loss is 6.867 patients per hour and its
+disparity is 0.801. The half-disparity target is $(4,16)$, with loss
+7.593 and disparity 0.365. This illustrates the incentive created by
+equal weights and differing service times. It is not a recommendation
+to allocate no beds to higher-acuity patients.
+
+Across the 20 paired volume runs, adding the equity target to CT
+increased mean unmet demand by 83.1 arrivals (95\% paired interval
+$[73.6,92.6]$) and reduced the gap in realized unit blocking rates by
+0.337 (paired change interval $[-0.356,-0.318]$), about 52\% of the
+efficiency rule's mean gap.
+For periodic review the increase was 82.5 arrivals and the reduction in
+disparity was about 54\%. For the abrupt and gradual shifts, paired
+intervals for the change in total blocked arrivals from the cap included zero
+under both timers. A smaller measured gap describes more similar access
+across the two modeled units, not patient-level fairness or outcomes.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\linewidth]{fig_realloc_equity.pdf}
+\caption{Left: exact stationary frontiers. Stars denote efficiency
+targets; diamonds mark the 50\% cap designs. Right: percentage changes
+in mean outcomes when an equity cap is added to periodic review,
+20 paired runs per regime.}
+\label{fig:equity}
+\end{figure}
+
+The tail-risk variant minimizes the mean of the two highest stationary
+blocking losses among nine equally weighted scenarios. The scenarios
+perturb each unit's estimated load by $-15\%$, $0\%$, or $+15\%$.
+The implementation rounds the nominal 20\% tail up to two whole
+scenarios, approximating $\mathrm{CVaR}_{0.8}$. The scenarios are
+illustrative perturbations. In the volume regime the periodic tail-risk
+rule had 0.4\% less mean unmet demand and 6.0\% more mean disparity than
+periodic efficiency-only review. The combined equity and CVaR variants
+had the same simulated outcomes as their equity-only counterparts in
+these experiments.
+
+\section{Discussion}
+
+Triggered review had its largest gain over fixed during the sustained
+shift. Periodic review served more arrivals during the gradual shift,
+while triggered review moved fewer beds. A faster alarm matters less if
+beds cannot be released quickly or the new split soon needs to be undone.
+
+The model starts empty and omits boarding, staffing, overflow, and
+downstream consequences of blocking. Exponential service and two units
+allow a transparent stationary target but do not capture the variation
+or dependencies present in hospital operations. The shift times and
+prices are synthetic; matching the estimator windows and tuning periodic
+and triggered rules on independent seeds would help isolate the
+contribution of review timing. More realistic evaluation would need
+hospital-specific arrival, bed-release, and staffed transfer data.
+
+\paragraph{Reproducibility.}
+The \href{https://github.com/dshan12/ARBA}{ARBA repository} contains
+\href{https://github.com/dshan12/ARBA/blob/master/docs/reallocation_study.md}{reproduction commands},
+run manifests, and row-level outputs. The main contrasts use
+\texttt{results/reallocation\_study.csv}, paired by regime and seed.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}
